@@ -296,72 +296,114 @@
             </div>
           </div>
 
-          <!-- Active Manifest Dashboard -->
+          <!-- Active Manifest Dashboard (Minimalist & Intentional Field-Ops Console) -->
           <div id="preloadActiveSection" style="display:none;">
 
-            <!-- 1. FLUSH SLIM STATUS STRIP -->
-            <div class="preload-status-strip px-3 py-1.5 d-flex align-items-center justify-content-between border-bottom" id="preloadStatusStrip">
-              <div class="d-flex align-items-center gap-2 overflow-hidden me-1">
-                <span class="badge bg-primary text-truncate" id="preloadPoolBadge" style="font-size:11px; font-weight:700; max-width: 140px;">Active Pool</span>
-                <span class="fw-semibold text-muted text-truncate" id="preloadSessionMiniInfo" style="font-size:11.5px;"><strong class="text-dark">0</strong> total · <strong class="text-success">0</strong> scan</span>
+            <!-- Hidden input for Refresh / Late-Wave Manifest Upload -->
+            <input type="file" id="refreshManifestFileInput" accept=".csv,.tsv,.txt,.xls,.xlsx,.zip" style="display:none;" onchange="handleRefreshManifestFile(this.files[0]); this.value='';">
+
+            <!-- 1. MINIMALIST SINGLE-ROW ROUTE CONTEXT BAR -->
+            <div class="preload-status-strip d-flex align-items-center justify-content-between" id="preloadStatusStrip">
+              <div class="d-flex align-items-center gap-2 overflow-hidden me-2 flex-wrap">
+                <span class="route-context-pill text-truncate" id="preloadPoolBadge">Driver 1 — Route 1</span>
+                <span class="route-pkg-count text-nowrap" id="preloadSessionMiniInfo"><strong class="text-dark">0</strong> Pkgs</span>
+                <button type="button" class="delta-wave-pill d-none" id="preloadDeltaPill" onclick="setPreloadStatusFilter('delta')" title="Show New / Unexported Delta items">
+                  <span class="delta-tri">▲</span> <span id="preloadDeltaPillCount">0</span> New
+                </button>
               </div>
-              <div class="d-flex align-items-center gap-1 flex-shrink-0">
-                <button class="btn btn-sm btn-outline-primary py-0 px-2 fw-semibold d-inline-flex align-items-center" style="font-size:11px; height:26px;" type="button" onclick="openAddDriverModal()" title="Add Driver to pool">
-                  <i class="bi bi-person-plus-fill me-1"></i>+Driver
+
+              <!-- Single Route Tools Dropdown Trigger -->
+              <div class="dropdown flex-shrink-0">
+                <button class="route-tools-btn dropdown-toggle" type="button" id="routeToolsBtn" data-bs-toggle="dropdown" aria-expanded="false">
+                  <i class="bi bi-sliders2"></i>
+                  <span>Route Tools</span>
+                  <span class="rt-active-dot d-none" id="routeToolsActiveBadge"></span>
                 </button>
-                <button class="btn btn-sm btn-outline-secondary py-0 px-2 fw-semibold d-inline-flex align-items-center" style="font-size:11px; height:26px;" type="button" onclick="openSplitManifestModal()" title="Split manifest">
-                  <i class="bi bi-diagram-3-fill me-1"></i>Split
-                </button>
-                <button class="btn btn-sm btn-link p-0 text-muted ms-1" type="button" data-bs-toggle="collapse" data-bs-target="#preloadSummaryDetailsCollapse" title="Toggle stats">
-                  <i class="bi bi-chevron-down" id="preloadSummaryToggleIcon"></i>
-                </button>
+                <ul class="dropdown-menu dropdown-menu-end route-tools-menu shadow-lg border" aria-labelledby="routeToolsBtn">
+                  <li class="px-3 py-1">
+                    <span class="text-uppercase fw-bold text-muted" style="font-size:10px; letter-spacing:0.05em;">Intentional Workflows</span>
+                  </li>
+                  <li>
+                    <button class="dropdown-item route-tool-item" type="button" onclick="openRouteToolSheet('lateWave')">
+                      <span class="rt-icon bg-success-subtle text-success"><i class="bi bi-clock-history"></i></span>
+                      <span class="rt-text">
+                        <strong>Late-Wave / Delta Filter</strong>
+                        <small>Last Event time cutoff &amp; diff ledger</small>
+                      </span>
+                      <span class="rt-dot d-none" id="rtDotLateWave"></span>
+                    </button>
+                  </li>
+                  <li>
+                    <button class="dropdown-item route-tool-item" type="button" onclick="openRouteToolSheet('seqBuilder')">
+                      <span class="rt-icon bg-primary-subtle text-primary"><i class="bi bi-list-ol"></i></span>
+                      <span class="rt-text">
+                        <strong>Split &amp; Sequence Builder</strong>
+                        <small>Seq No ranges, excludes &amp; overrides</small>
+                      </span>
+                      <span class="rt-dot d-none" id="rtDotSeqBuilder"></span>
+                    </button>
+                  </li>
+                  <li>
+                    <button class="dropdown-item route-tool-item" type="button" onclick="openRouteToolSheet('driversZip')">
+                      <span class="rt-icon bg-warning-subtle text-warning-emphasis"><i class="bi bi-people-fill"></i></span>
+                      <span class="rt-text">
+                        <strong>Drivers &amp; Zip Lock</strong>
+                        <small>Driver pool, zip lock &amp; route split</small>
+                      </span>
+                      <span class="rt-dot d-none" id="rtDotDriversZip"></span>
+                    </button>
+                  </li>
+                  <li><hr class="dropdown-divider my-1"></li>
+                  <li>
+                    <button class="dropdown-item py-2 d-flex align-items-center gap-2" type="button" onclick="triggerRefreshManifestUpload()">
+                      <i class="bi bi-arrow-repeat text-success"></i>
+                      <span class="fw-semibold" style="font-size:12.5px;">Upload Refreshed Manifest (Wave Diff)</span>
+                    </button>
+                  </li>
+                  <li>
+                    <button class="dropdown-item py-2 d-flex align-items-center gap-2" type="button" onclick="openRouteToolSheet('routeSummary')">
+                      <i class="bi bi-bar-chart-line text-secondary"></i>
+                      <span class="fw-semibold" style="font-size:12.5px;">Route Stats &amp; Live Scan Log</span>
+                    </button>
+                  </li>
+                </ul>
               </div>
             </div>
 
-            <!-- 2. SCANNER CONSOLE (IMMEDIATELY BELOW STATUS STRIP - ZERO SCROLLING REQUIRED!) -->
-            <div class="panel preload-console-panel pt-2">
-              
-              <!-- TOP ROW: Large Display on Left + Compact Rectangular Camera Viewfinder on Right -->
+            <!-- 2. STREAMLINED SCANNER CONSOLE CARD -->
+            <div class="panel preload-console-panel mb-2">
               <div class="preload-top-scanner-grid mb-2">
-                
-                <!-- LEFT: Large Sequence Number Display & High-contrast Driver Badge -->
+                <!-- LEFT: Large Orange Sequence # Readout -->
                 <div class="preload-seq-card" id="preloadSeqCard">
-                  <div class="d-flex justify-content-between align-items-center mb-1 w-100">
-                    <span class="text-uppercase small fw-bold text-muted d-flex align-items-center gap-1" style="font-size:10.5px; letter-spacing:0.04em;">
-                      <i class="bi bi-broadcast" style="color:var(--accent);"></i>Sequence #
+                  <div class="d-flex justify-content-between align-items-center w-100">
+                    <span class="preload-seq-title">
+                      Sequence #
                     </span>
-                    <div class="d-flex gap-2 align-items-center">
-                      <button type="button" class="btn-icon p-0" id="preloadVoiceToggle" onclick="togglePreloadVoice()" title="Toggle voice announcements">
-                        <i class="bi bi-megaphone" id="preloadVoiceIcon" style="color:var(--muted); font-size:1rem;"></i>
+                    <div class="d-flex gap-1 align-items-center">
+                      <button type="button" class="btn-icon p-0" id="preloadSoundToggle" onclick="togglePreloadSound()" title="Toggle scan beep">
+                        <i class="bi bi-volume-up-fill" id="preloadSoundIcon" style="color:var(--accent); font-size:0.95rem;"></i>
                       </button>
-                      <button type="button" class="btn-icon p-0" id="preloadSoundToggle" onclick="togglePreloadSound()" title="Toggle scan sound">
-                        <i class="bi bi-volume-up-fill" id="preloadSoundIcon" style="color:var(--accent); font-size:1rem;"></i>
+                      <button type="button" class="btn-icon p-0" id="preloadVoiceToggle" onclick="togglePreloadVoice()" title="Toggle voice readout">
+                        <i class="bi bi-megaphone" id="preloadVoiceIcon" style="color:var(--muted); font-size:0.9rem;"></i>
                       </button>
-                      <button type="button" class="btn-icon p-0" id="preloadVibrateToggle" onclick="togglePreloadVibrate()" title="Toggle vibration">
-                        <i class="bi bi-phone-vibrate" id="preloadVibrateIcon" style="color:var(--accent); font-size:1rem;"></i>
+                      <button type="button" class="btn-icon p-0" id="preloadVibrateToggle" onclick="togglePreloadVibrate()" title="Toggle haptic vibration">
+                        <i class="bi bi-phone-vibrate" id="preloadVibrateIcon" style="color:var(--accent); font-size:0.9rem;"></i>
                       </button>
                     </div>
                   </div>
 
-                  <!-- High-contrast Driver / Route Badge -->
-                  <div id="preloadLastDriverBadge" class="mb-1" style="display:none;"></div>
-
+                  <div id="preloadLastDriverBadge" class="mt-0.5" style="display:none;"></div>
                   <div class="preload-seq-badge" id="preloadLastSeq">#---</div>
-                  <div class="preload-seq-status small text-muted" id="preloadSeqStatus">Ready for scan</div>
+                  <div class="preload-seq-status" id="preloadSeqStatus">Ready for scan</div>
                 </div>
 
-                <!-- RIGHT: Compact Rectangular Camera Viewfinder (~85-95px tall, ~15% space) -->
+                <!-- RIGHT: Clean Start Camera / Live Viewfinder -->
                 <div class="preload-compact-cam-box" id="preloadCompactCamBox">
-                  <!-- Inactive Placeholder State -->
                   <div class="preload-cam-placeholder" id="preloadCamPlaceholder" onclick="togglePreloadCamera()" title="Tap to start camera scanner">
-                    <div class="preload-cam-placeholder-icon">
-                      <i class="bi bi-camera-fill"></i>
-                    </div>
+                    <i class="bi bi-camera" style="font-size:1.35rem; color:#5B6472; margin-bottom:4px;"></i>
                     <span class="preload-cam-placeholder-text">Start Camera</span>
-                    <span class="preload-cam-placeholder-sub">Tap to scan</span>
                   </div>
 
-                  <!-- Active Video Viewfinder Wrap -->
                   <div class="preload-cam-wrap" id="preloadCamWrap" style="display:none;">
                     <video id="preloadVideo" playsinline muted></video>
                     <div class="preload-scan-box" id="preloadScanBox">
@@ -375,210 +417,145 @@
                     </button>
                   </div>
                 </div>
-
               </div>
 
-              <!-- DETAILS: Address, Barcode, Driver/Route Tag -->
-              <div class="preload-details-card mb-2">
-                <div class="preload-address-text" id="preloadLastAddress">Scan a package barcode to begin sorting</div>
-                <div class="d-flex justify-content-between align-items-center flex-wrap gap-1 mt-1">
-                  <div class="preload-barcode-text" id="preloadLastBarcode">Ready for scanner</div>
-                  <div class="d-flex align-items-center gap-1">
+              <!-- Last Scanned Readout + Subtle Mode Pill -->
+              <div class="preload-readout-block mb-2">
+                <div class="preload-address-headline" id="preloadLastAddress">Scan a package barcode to begin sorting</div>
+                <div class="d-flex justify-content-between align-items-center gap-2 mt-0.5 flex-wrap">
+                  <div class="preload-barcode-sub" id="preloadLastBarcode">Ready for scanner</div>
+                  <div class="d-flex align-items-center gap-1 ms-auto">
                     <span id="preloadLastDriverRouteTag" style="display:none;"></span>
-                    <div id="preloadCarrierTag" class="badge bg-light text-muted border" style="font-size:10px;">Auto-Detect</div>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Barcode Manual Scan Input -->
-              <div class="d-flex gap-2 mb-2">
-                <div class="scan-input-wrap flex-grow-1">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3"/><rect x="9" y="9" width="6" height="6"/></svg>
-                  <input type="text" id="preloadScanInput" class="scan-input mono" placeholder="Scan or enter barcode..." style="text-transform: uppercase;" autocomplete="off">
-                </div>
-                <button class="btn primary" style="flex:0 0 auto; padding:9px 16px; font-size:13.5px;" type="button" onclick="submitPreloadManualScan()">Read</button>
-              </div>
-
-              <!-- Team Filter & Warehouse Sorting Controls -->
-              <div class="preload-control-strip mb-2 p-2 rounded border" style="background:var(--paper);">
-                <!-- Top Row: Mode Selector + Camera Quick Toggle -->
-                <div class="d-flex align-items-center justify-content-between gap-2 mb-2 pb-1 border-bottom">
-                  <div class="d-flex align-items-center gap-1">
-                    <span class="small fw-bold text-muted me-1" style="font-size:11px;">
-                      <i class="bi bi-sliders me-1"></i>Mode:
-                    </span>
-                    <div class="btn-group btn-group-sm" id="preloadScanModeGroup">
-                      <button type="button" class="btn btn-outline-secondary active py-0 px-2 fw-semibold" style="font-size:11px; height:26px;" id="modeVerifyBtn" onclick="setPreloadScanMode('verify')" title="Verify against sequence numbers in manifest">
-                        Verify
-                      </button>
-                      <button type="button" class="btn btn-outline-secondary py-0 px-2 fw-semibold" style="font-size:11px; height:26px;" id="modeAssignBtn" onclick="setPreloadScanMode('assign')" title="Assign sequential stop numbers (1, 2, 3...) as packages are scanned">
-                        Assign Seq
-                      </button>
+                    <div class="scan-mode-mini-pill" id="preloadScanModeGroup" title="Switch Scan Mode">
+                      <button type="button" class="active" id="modeVerifyBtn" onclick="setPreloadScanMode('verify')">Verify</button>
+                      <button type="button" id="modeAssignBtn" onclick="setPreloadScanMode('assign')">Assign Seq</button>
                     </div>
-                    <span class="badge bg-light text-muted border ms-1" id="preloadAssignCounterBadge" style="font-size:10px; display:none;">Next: #1</span>
+                    <span class="badge bg-light text-muted border" id="preloadAssignCounterBadge" style="font-size:10px; display:none;">Next: #1</span>
                   </div>
+                </div>
+              </div>
 
-                  <button class="btn btn-sm btn-outline-secondary py-0 px-2 d-inline-flex align-items-center gap-1 fw-semibold" style="font-size:11px; height:26px;" type="button" id="preloadCamAltToggle" onclick="togglePreloadCamera()" title="Toggle Camera Scanner">
-                    <i class="bi bi-camera"></i><span id="preloadCamBtnText">Camera</span>
+              <!-- Single Sleek Barcode Input + Scan Button -->
+              <div class="d-flex gap-2 align-items-stretch">
+                <div class="scan-input-wrap preload-sleek-input flex-grow-1">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3"/><path d="M8 8v8M12 8v8M16 8v8"/></svg>
+                  <input type="text" id="preloadScanInput" class="scan-input mono" placeholder="SCAN OR ENTER BARCODE..." style="text-transform: uppercase;" autocomplete="off">
+                </div>
+                <button class="btn primary preload-scan-submit-btn" type="button" onclick="submitPreloadManualScan()">Scan</button>
+              </div>
+
+              <!-- Unsequenced batch notice (only visible if manifest has all 0s) -->
+              <div id="preloadUnsequencedNotice" class="small text-warning mt-2 pt-1.5 border-top d-none" style="font-size:11px;">
+                <i class="bi bi-exclamation-circle-fill me-1"></i>Unsequenced manifest detected. <strong>Assign Seq</strong> mode is active to number stops as you scan.
+              </div>
+            </div>
+
+            <!-- 3. DISMISSIBLE ACTIVE FILTER / SPLIT CHIP BAR (Progressive Disclosure) -->
+            <div id="preloadActiveFilterBar" class="active-filter-chip-bar mb-2" style="display:none;">
+              <div class="d-flex align-items-center gap-1.5 overflow-hidden me-2">
+                <i class="bi bi-funnel-fill text-primary flex-shrink-0" style="font-size:12px;"></i>
+                <span class="text-truncate fw-semibold" id="preloadActiveFilterSummary" style="font-size:12px;">Active Split</span>
+              </div>
+              <div class="d-flex align-items-center gap-1 flex-shrink-0">
+                <button type="button" class="chip-bar-action" id="preloadEditActiveFilterBtn" onclick="editPrimaryActiveFilter()">Edit</button>
+                <button type="button" class="chip-bar-action clear" onclick="clearAllRouteToolFilters()">Clear</button>
+              </div>
+            </div>
+
+            <!-- 4. MANIFEST LIST & TWO-LINE MOBILE PACKAGE CARDS -->
+            <div class="panel preload-manifest-panel mb-2">
+              <div class="d-flex align-items-center justify-content-between mb-2">
+                <div class="manifest-list-heading">
+                  Manifest (<span id="preloadShowingCount">0</span>)
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                  <button type="button" class="btn-icon text-muted p-1" onclick="toggleManifestQuickSearch()" title="Quick search manifest">
+                    <i class="bi bi-search" style="font-size:13px;"></i>
                   </button>
-                </div>
-
-                <!-- Bottom Row: Clean 3-Column Dropdown Filter Grid (Driver, Zip, Carrier) -->
-                <div class="row g-1 align-items-center">
-                  <div class="col-4">
-                    <select id="preloadDriverFilter" class="form-select form-select-sm py-0 px-1 text-truncate" style="font-size:10.5px; height:26px;" onchange="handlePreloadDriverFilterChange()" title="Filter by Driver">
-                      <option value="all">All Drivers</option>
-                    </select>
-                  </div>
-                  <div class="col-4">
-                    <select id="preloadZipFilter" class="form-select form-select-sm py-0 px-1 text-truncate" style="font-size:10.5px; height:26px;" onchange="handlePreloadZipFilterChange()" title="Filter by Zip Code">
-                      <option value="all">All Zips</option>
-                    </select>
-                  </div>
-                  <div class="col-4">
-                    <select id="preloadCarrierFilter" class="form-select form-select-sm py-0 px-1 text-truncate" style="font-size:10.5px; height:26px;" title="Filter Carrier">
-                      <option value="general">All Carriers</option>
-                      <option value="ontrac">LaserShip</option>
-                      <option value="speedx">SpeedX</option>
-                      <option value="gopro">GoPro</option>
-                      <option value="any">Any Carrier</option>
-                    </select>
-                  </div>
-                </div>
-
-                <!-- Unsequenced batch notice -->
-                <div id="preloadUnsequencedNotice" class="small text-warning mt-1 pt-1 border-top d-none" style="font-size:11px;">
-                  <i class="bi bi-exclamation-circle-fill me-1"></i>Unsequenced batch detected (e.g. SpeedX all 0s). Use <strong>Assign Seq</strong> to number boxes sequentially as you scan, or filter by Zip Code.
+                  <button class="btn-link-sub" type="button" data-bs-toggle="collapse" data-bs-target="#preloadTableCollapse">Toggle View</button>
                 </div>
               </div>
 
-            </div>
-
-            <!-- 3. COLLAPSIBLE SUMMARY & TEAM DRIVERS OVERVIEW -->
-            <div class="collapse" id="preloadSummaryDetailsCollapse">
-              <div class="panel mt-2">
-                <div class="manifest-head">
-                  <div>
-                    <div class="manifest-title" id="preloadSessionFilename">manifest.csv</div>
-                    <div class="manifest-sub" id="preloadSessionTime">Loaded Just Now</div>
-                  </div>
-                  <div class="chip active" id="preloadSessionChip">ACTIVE POOL</div>
-                </div>
-
-                <!-- Team Drivers Summary Cards -->
-                <div class="mt-2 mb-2">
-                  <div class="small fw-bold text-muted mb-1 d-flex justify-content-between align-items-center" style="font-size:11px;">
-                    <span><i class="bi bi-people-fill me-1 text-primary"></i>Team Driver Routes:</span>
-                    <a href="javascript:void(0)" onclick="openAddDriverModal()" class="small text-decoration-none fw-semibold">+ Add Manifest</a>
-                  </div>
-                  <div class="driver-card-strip" id="preloadDriversSummaryStrip"></div>
-                </div>
-
-                <!-- Schema & Courier Auto-Detection Badges -->
-                <div class="d-flex flex-wrap align-items-center gap-2 mt-2 pt-2 border-top" id="preloadSchemaInfoRow">
-                  <span class="badge bg-primary" id="preloadCourierBadge" style="font-size:11px;">Manifest Loaded</span>
-                  <span class="badge bg-warning text-dark d-none" id="preloadUnsequencedBadge" style="font-size:11px;">
-                    <i class="bi bi-exclamation-triangle-fill me-1"></i>UNSEQUENCED BATCH
-                  </span>
-                  <span class="small text-muted" id="preloadSchemaMappingText" style="font-size:11px;">
-                    Auto-mapped headers
-                  </span>
-                </div>
-
-                <div class="stat-strip">
-                  <div class="stat-cell">
-                    <div class="stat-num" id="preloadTotalCount">0</div>
-                    <div class="stat-label">Total</div>
-                  </div>
-                  <div class="stat-cell">
-                    <div class="stat-num" style="color:var(--success)" id="preloadScannedCount">0</div>
-                    <div class="stat-label">Scanned</div>
-                  </div>
-                  <div class="stat-cell">
-                    <div class="stat-num" style="color:var(--warn)" id="preloadPendingCount">0</div>
-                    <div class="stat-label">Pending</div>
-                  </div>
-                  <div class="stat-cell">
-                    <div class="stat-num" style="color:var(--blue)" id="preloadProgressPercent">0%</div>
-                    <div class="stat-label">Progress</div>
-                  </div>
-                </div>
-
-                <div class="progress-row">
-                  <div class="progress-track"><div class="progress-fill" id="preloadProgressFill"></div></div>
-                  <div class="progress-pct" id="preloadProgressFraction">0 / 0</div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Live Scan Feed Panel -->
-            <div class="panel" style="padding-top:14px;">
-              <div class="section-label">
-                Live scan feed <span id="preloadLiveScanCount">Recent scans</span>
-              </div>
-              <div id="preloadLiveScanFeed">
-                <p class="text-muted small text-center py-2 mb-0">No scans recorded in this session yet</p>
-              </div>
-            </div>
-
-            <!-- Manifest Records & Filters Panel -->
-            <div class="panel">
-              <div class="section-label">
-                <span>Manifest Records (<span id="preloadShowingCount">0</span>)</span>
-                <button class="btn-link-sub" type="button" data-bs-toggle="collapse" data-bs-target="#preloadTableCollapse">Toggle View</button>
-              </div>
               <div class="collapse show" id="preloadTableCollapse">
-                <div class="d-flex flex-wrap gap-2 mb-2">
-                  <input type="text" id="preloadFilterSearch" class="form-control form-control-sm" placeholder="Filter by Seq #, Address, Barcode..." oninput="renderPreloadTable()">
+                <!-- Collapsible Quick Search (Hidden until search icon tapped) -->
+                <div id="preloadQuickSearchWrap" class="mb-2" style="display:none;">
+                  <div class=" position-relative">
+                    <input type="text" id="preloadFilterSearch" class="form-control form-control-sm pe-4" placeholder="Search Seq #, Street Address, Zip, or Barcode..." oninput="renderPreloadTable()">
+                    <button type="button" class="btn btn-link btn-sm p-0 position-absolute end-0 top-50 translate-middle-y me-2 text-muted" onclick="clearManifestQuickSearch()" style="text-decoration:none;">
+                      <i class="bi bi-x-lg" style="font-size:11px;"></i>
+                    </button>
+                  </div>
                 </div>
-                <div class="btn-group btn-group-sm w-100 mb-3" id="preloadFilterStatusGroup">
-                  <button type="button" class="btn btn-outline-secondary active" data-status="all" onclick="setPreloadStatusFilter('all')">All (<span id="filterCountAll">0</span>)</button>
-                  <button type="button" class="btn btn-outline-secondary" data-status="pending" onclick="setPreloadStatusFilter('pending')">Pending (<span id="filterCountPending">0</span>)</button>
-                  <button type="button" class="btn btn-outline-secondary" data-status="prescanned" onclick="setPreloadStatusFilter('prescanned')">Scanned (<span id="filterCountScanned">0</span>)</button>
+
+                <!-- 4 Filter Pill Tabs: All, New (Delta), Pending, Scanned -->
+                <div class="manifest-pill-tabs mb-2.5" id="preloadFilterStatusGroup">
+                  <button type="button" class="m-pill-tab active" data-status="all" onclick="setPreloadStatusFilter('all')">
+                    All (<span id="filterCountAll">0</span>)
+                  </button>
+                  <button type="button" class="m-pill-tab delta-tab" data-status="delta" onclick="setPreloadStatusFilter('delta')">
+                    New (<span id="filterCountDelta">0</span>)
+                  </button>
+                  <button type="button" class="m-pill-tab" data-status="pending" onclick="setPreloadStatusFilter('pending')">
+                    Pending (<span id="filterCountPending">0</span>)
+                  </button>
+                  <button type="button" class="m-pill-tab" data-status="prescanned" onclick="setPreloadStatusFilter('prescanned')">
+                    Scanned (<span id="filterCountScanned">0</span>)
+                  </button>
                 </div>
-                <div class="preload-table-wrap">
-                  <table class="table table-hover align-middle mb-0" id="preloadManifestTable">
-                    <thead>
-                      <tr>
-                        <th style="width:65px;">Seq #</th>
-                        <th style="width:115px;">Driver / Route</th>
-                        <th>Barcode</th>
-                        <th>Address</th>
-                        <th style="width:90px; text-align:center;">Status</th>
-                        <th style="width:75px; text-align:right;">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody id="preloadTableBody"></tbody>
-                  </table>
-                </div>
+
+                <!-- Full-Width Two-Line Mobile Package Cards -->
+                <div class="preload-cards-list" id="preloadCardsContainer"></div>
               </div>
             </div>
 
-            <!-- Bottom Action Bar for Preload -->
-            <div class="actionbar d-flex justify-content-between align-items-center gap-2">
-              <div class="btn ghost" onclick="confirmResetPreload(false)">New manifest</div>
-              <div class="d-flex gap-2">
-                <button class="btn ghost" type="button" onclick="sendPreloadToBulkTask()" title="Push verified scanned barcodes into Box Scanner (Bulk Task)">
-                  <i class="bi bi-box-arrow-in-right me-1 text-primary"></i>Box Scanner
+            <!-- 5. CLEAN 3-BUTTON BOTTOM ACTION BAR -->
+            <div class="preload-bottom-actionbar">
+              <button type="button" class="btn ghost preload-bar-btn" onclick="confirmResetPreload(false)">
+                New Manifest
+              </button>
+              <button type="button" class="btn ghost preload-bar-btn fw-bold" onclick="openPreExportAudit('bulk_display')">
+                <i class="bi bi-upc-scan me-1 text-primary"></i>Bulk Display
+              </button>
+              <div class="dropup">
+                <button type="button" class="btn primary preload-bar-btn w-100 dropdown-toggle fw-bold" id="preloadExportMenuBtn" data-bs-toggle="dropdown" aria-expanded="false">
+                  Export
                 </button>
-                <div class="dropdown">
-                  <button class="btn ghost dropdown-toggle" type="button" id="preloadExportMenuBtn" data-bs-toggle="dropdown" aria-expanded="false" style="padding:10px 14px; font-size:13px;">
-                    <i class="bi bi-box-arrow-up-right me-1"></i>Export
-                  </button>
-                  <ul class="dropdown-menu dropdown-menu-end shadow border" id="preloadExportDropdownMenu" aria-labelledby="preloadExportMenuBtn" style="font-size:12.5px; min-width:280px;">
-                    <li><h6 class="dropdown-header text-uppercase fw-bold text-muted" style="font-size:10.5px;">Box Scanner Integration</h6></li>
-                    <li><a class="dropdown-item py-2 fw-semibold" href="javascript:void(0)" onclick="sendPreloadToBulkTask()"><i class="bi bi-upc-scan me-2 text-primary"></i>Send Scanned to Box Scanner (Bulk Task)</a></li>
-                    <li><hr class="dropdown-divider"></li>
-                    <li><h6 class="dropdown-header text-uppercase fw-bold text-muted" style="font-size:10.5px;">Route Planning (Scanned Only)</h6></li>
-                    <li><a class="dropdown-item py-2" href="javascript:void(0)" onclick="exportUniversalManifest('circuit')"><i class="bi bi-signpost-split me-2 text-primary"></i>Spoke / Circuit (Scanned Only)</a></li>
-                    <li><a class="dropdown-item py-2" href="javascript:void(0)" onclick="exportUniversalManifest('roadwarrior')"><i class="bi bi-compass me-2 text-danger"></i>RoadWarrior (Scanned Only)</a></li>
-                    <li><hr class="dropdown-divider"></li>
-                    <li><h6 class="dropdown-header text-uppercase fw-bold text-muted" style="font-size:10.5px;">Raw Warehouse Backup (Unfiltered)</h6></li>
-                    <li><a class="dropdown-item py-2" href="javascript:void(0)" onclick="exportUniversalManifest('xlsx')"><i class="bi bi-file-earmark-excel me-2 text-success"></i>Download Full Manifest (XLSX)</a></li>
-                    <li><a class="dropdown-item py-2" href="javascript:void(0)" onclick="exportUniversalManifest('csv')"><i class="bi bi-filetype-csv me-2 text-secondary"></i>Download Clean Manifest (CSV)</a></li>
-                  </ul>
-                </div>
-                <div class="btn primary" id="preloadCompleteBtn" onclick="openPreloadCompleteModal()">Complete preload</div>
+                <ul class="dropdown-menu dropdown-menu-end shadow-lg border preload-export-menu" id="preloadExportDropdownMenu" aria-labelledby="preloadExportMenuBtn">
+                  <li class="px-3 py-1">
+                    <span class="text-uppercase fw-bold text-muted" style="font-size:10px; letter-spacing:0.05em;">Audited Sequence Outputs</span>
+                  </li>
+                  <li>
+                    <button class="dropdown-item py-2 fw-semibold" type="button" onclick="openPreExportAudit('circuit')">
+                      <i class="bi bi-signpost-split me-2 text-primary"></i>Circuit-Ready CSV Export
+                    </button>
+                  </li>
+                  <li>
+                    <button class="dropdown-item py-2 fw-semibold" type="button" onclick="openPreExportAudit('copy_barcodes')">
+                      <i class="bi bi-clipboard-check me-2 text-success"></i>Copy Sequence Barcodes
+                    </button>
+                  </li>
+                  <li>
+                    <button class="dropdown-item py-2 fw-semibold" type="button" onclick="openPreExportAudit('bulk_display', true)">
+                      <i class="bi bi-lightning-charge-fill me-2 text-warning"></i>Send Only New / Delta to Bulk Display
+                    </button>
+                  </li>
+                  <li><hr class="dropdown-divider my-1"></li>
+                  <li>
+                    <button class="dropdown-item py-2" type="button" onclick="openPreExportAudit('roadwarrior')">
+                      <i class="bi bi-compass me-2 text-danger"></i>RoadWarrior CSV Export
+                    </button>
+                  </li>
+                  <li>
+                    <button class="dropdown-item py-2" type="button" onclick="openPreExportAudit('pdf')">
+                      <i class="bi bi-file-earmark-pdf me-2 text-danger"></i>Printable Barcode Sheet (PDF)
+                    </button>
+                  </li>
+                  <li>
+                    <button class="dropdown-item py-2" type="button" onclick="openPreExportAudit('xlsx')">
+                      <i class="bi bi-file-earmark-excel me-2 text-success"></i>Full Warehouse Backup (XLSX)
+                    </button>
+                  </li>
+                </ul>
               </div>
             </div>
 
@@ -1301,6 +1278,388 @@
 
     <!-- Hidden Snap Label File Input (OCR Fallback) -->
     <input type="file" id="outageSnapFileInput" accept="image/*" capture="environment" style="display:none;" onchange="handleOutageSnapFile(this.files[0])">
+
+    <!-- ==========================================================================
+         INTENTIONAL WORKFLOW BOTTOM SHEETS & BULK BARCODE VIEWER
+         ========================================================================== -->
+
+    <!-- SHEET 1: LATE-WAVE / DELTA FILTER (Last Event time + Session Export Ledger) -->
+    <div class="offcanvas offcanvas-bottom route-bottom-sheet" tabindex="-1" id="lateWaveSheet" aria-labelledby="lateWaveSheetLabel">
+      <div class="sheet-drag-handle"></div>
+      <div class="offcanvas-header sheet-header">
+        <button type="button" class="sheet-back-btn" data-bs-dismiss="offcanvas">
+          <i class="bi bi-arrow-left"></i> Back to Scanner
+        </button>
+        <span class="sheet-title" id="lateWaveSheetLabel">Late-Wave / Delta</span>
+        <button type="button" class="sheet-reset-btn" onclick="resetLateWaveSheetInputs()">Reset</button>
+      </div>
+      <div class="offcanvas-body sheet-body">
+        <!-- Scanned / Loaded After Time Cutoff -->
+        <div class="sheet-section mb-3">
+          <label class="sheet-label">Scanned / Loaded After (Last Event time)</label>
+          <div class="d-flex align-items-center gap-2 mb-2">
+            <input type="time" id="deltaAfterTimeInput" class="form-control mono fw-bold" style="font-size:15px;" oninput="updateLateWaveLivePreview()">
+            <button type="button" class="btn ghost btn-sm text-nowrap" onclick="$('#deltaAfterTimeInput').val(''); updateLateWaveLivePreview();">Any Time</button>
+          </div>
+          <div class="d-flex flex-wrap gap-1.5 mb-1">
+            <button type="button" class="preset-chip" onclick="applyDeltaTimePreset(30)">Last 30 mins</button>
+            <button type="button" class="preset-chip" onclick="applyDeltaTimePreset(60)">Last 60 mins</button>
+            <button type="button" class="preset-chip" onclick="applyDeltaTimePreset(120)">Last 2 hrs</button>
+          </div>
+          <div class="small text-muted mt-1" id="deltaManifestTimeRangeHint" style="font-size:11px;"></div>
+        </div>
+
+        <!-- Session Export / Display Ledger (Diff Mode) -->
+        <div class="sheet-section mb-3">
+          <div class="d-flex justify-content-between align-items-center mb-1.5">
+            <label class="sheet-label mb-0">Session Export / Display Ledger</label>
+            <button type="button" class="btn btn-link btn-sm p-0 text-danger" style="font-size:11px; text-decoration:none;" onclick="confirmClearExportLedger()">Clear Ledger</button>
+          </div>
+          <div class="p-2.5 rounded-3 border bg-light mb-2">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <span class="small text-muted">New / Unexported in Route:</span>
+              <span class="badge bg-success-subtle text-success border border-success-subtle fw-bold" id="sheetDeltaNewCount">0 pkgs</span>
+            </div>
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <span class="small text-muted">Already Processed Today:</span>
+              <span class="badge bg-secondary-subtle text-secondary fw-bold" id="sheetDeltaProcessedCount">0 pkgs</span>
+            </div>
+            <div class="form-check form-switch pt-1 border-top">
+              <input class="form-check-input" type="checkbox" role="switch" id="deltaUnexportedOnlyCheck" onchange="updateLateWaveLivePreview()">
+              <label class="form-check-label small fw-semibold text-dark" for="deltaUnexportedOnlyCheck">
+                Show Only New / Unexported Wave
+              </label>
+            </div>
+          </div>
+
+          <button type="button" class="btn btn-outline-success w-100 fw-bold py-2" style="font-size:12.5px;" onclick="sendDeltaWaveDirectlyToAudit()">
+            <i class="bi bi-upc-scan me-1"></i>Send Only New / Delta Barcodes to Bulk Display
+          </button>
+        </div>
+      </div>
+      <div class="sheet-footer">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <span class="small text-muted fw-semibold">Live Match Preview</span>
+          <span class="badge bg-dark mono" id="lateWavePreviewCount">0 packages</span>
+        </div>
+        <button type="button" class="btn primary w-100 py-2.5 fw-bold" onclick="applyLateWaveFilter()">
+          Apply Filter
+        </button>
+      </div>
+    </div>
+
+    <!-- SHEET 2: SPLIT & SEQUENCE BUILDER (Seq No Ranges, Exclusions & Ad-Hoc Overrides) -->
+    <div class="offcanvas offcanvas-bottom route-bottom-sheet" tabindex="-1" id="seqBuilderSheet" aria-labelledby="seqBuilderSheetLabel">
+      <div class="sheet-drag-handle"></div>
+      <div class="offcanvas-header sheet-header">
+        <button type="button" class="sheet-back-btn" data-bs-dismiss="offcanvas">
+          <i class="bi bi-arrow-left"></i> Back to Scanner
+        </button>
+        <span class="sheet-title" id="seqBuilderSheetLabel">Split &amp; Sequence</span>
+        <button type="button" class="sheet-reset-btn" onclick="resetSeqBuilderSheetInputs()">Reset</button>
+      </div>
+      <div class="offcanvas-body sheet-body">
+        <!-- Multi-Range Input -->
+        <div class="sheet-section mb-3">
+          <label class="sheet-label" for="seqRangesInput">Sequence Ranges &amp; Stops (Seq No)</label>
+          <input type="text" id="seqRangesInput" class="form-control mono" placeholder="e.g. 25-66, 87-117, 124-170" oninput="updateSeqBuilderLivePreview()">
+          <div class="small text-muted mt-1" style="font-size:11px;">
+            Numeric filter — decimal sub-stops (e.g. <code>24.1</code>, <code>70.2</code>, <code>442.5</code>) inside ranges are automatically included.
+          </div>
+        </div>
+
+        <!-- Exclude Stops -->
+        <div class="sheet-section mb-3">
+          <label class="sheet-label" for="seqExcludeInput">Exclude Specific Stops</label>
+          <input type="text" id="seqExcludeInput" class="form-control mono" placeholder="e.g. 33, 41" oninput="updateSeqBuilderLivePreview()">
+        </div>
+
+        <!-- Ad-Hoc Add Override -->
+        <div class="sheet-section mb-2">
+          <label class="sheet-label" for="seqAdHocSearchInput">Ad-Hoc Add Stop (Outside Range)</label>
+          <div class="position-relative">
+            <input type="text" id="seqAdHocSearchInput" class="form-control form-control-sm" placeholder="Search Seq # or street keyword (e.g. BARBADOS)..." oninput="renderSeqAdHocSearchResults()">
+          </div>
+          <div id="seqAdHocResults" class="adhoc-results-list mt-1" style="display:none;"></div>
+          <div id="seqAdHocChips" class="d-flex flex-wrap gap-1.5 mt-2"></div>
+        </div>
+      </div>
+      <div class="sheet-footer">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <span class="small text-muted fw-semibold">Live Match Preview</span>
+          <span class="badge bg-primary mono" id="seqBuilderPreviewCount">0 stops</span>
+        </div>
+        <button type="button" class="btn primary w-100 py-2.5 fw-bold" onclick="applySeqBuilderFilter()">
+          Apply Filter
+        </button>
+      </div>
+    </div>
+
+    <!-- SHEET 3: DRIVERS & ZIP LOCK -->
+    <div class="offcanvas offcanvas-bottom route-bottom-sheet" tabindex="-1" id="driversZipSheet" aria-labelledby="driversZipSheetLabel">
+      <div class="sheet-drag-handle"></div>
+      <div class="offcanvas-header sheet-header">
+        <button type="button" class="sheet-back-btn" data-bs-dismiss="offcanvas">
+          <i class="bi bi-arrow-left"></i> Back to Scanner
+        </button>
+        <span class="sheet-title" id="driversZipSheetLabel">Drivers &amp; Zip Lock</span>
+        <button type="button" class="sheet-reset-btn" onclick="resetDriversZipSheetInputs()">Reset</button>
+      </div>
+      <div class="offcanvas-body sheet-body">
+        <!-- Driver Route Selector -->
+        <div class="sheet-section mb-3">
+          <label class="sheet-label" for="preloadDriverFilter">Active Driver / Route</label>
+          <select id="preloadDriverFilter" class="form-select form-select-sm fw-semibold" onchange="updateDriversZipLivePreview()">
+            <option value="all">All Drivers</option>
+          </select>
+        </div>
+
+        <!-- Zip Lock Pills -->
+        <div class="sheet-section mb-3">
+          <label class="sheet-label">Zip Code Lock (Tap to Lock / Unlock)</label>
+          <div id="driversSheetZipPills" class="d-flex flex-wrap gap-1.5"></div>
+          <!-- Hidden legacy select kept synced for compatibility -->
+          <select id="preloadZipFilter" class="d-none"><option value="all">All Zips</option></select>
+        </div>
+
+        <!-- Scanner Carrier Filter -->
+        <div class="sheet-section mb-3">
+          <label class="sheet-label" for="preloadCarrierFilter">Scanner Symbology / Carrier Guard</label>
+          <select id="preloadCarrierFilter" class="form-select form-select-sm">
+            <option value="general">All Standard Carriers (8+ chars)</option>
+            <option value="ontrac">LaserShip / OnTrac Only</option>
+            <option value="speedx">SpeedX Only</option>
+            <option value="gopro">GoPro Only</option>
+            <option value="any">Any Barcode Length</option>
+          </select>
+        </div>
+
+        <!-- Multi-Driver Team Actions -->
+        <div class="sheet-section pt-2 border-top">
+          <label class="sheet-label">Team Sorting &amp; Division of Labor</label>
+          <div class="d-grid gap-2" style="grid-template-columns: 1fr 1fr;">
+            <button type="button" class="btn ghost btn-sm py-2 fw-semibold" onclick="closeBottomSheet('driversZipSheet'); openAddDriverModal();">
+              <i class="bi bi-person-plus-fill me-1 text-primary"></i>+ Add Driver
+            </button>
+            <button type="button" class="btn ghost btn-sm py-2 fw-semibold" onclick="closeBottomSheet('driversZipSheet'); openSplitManifestModal();">
+              <i class="bi bi-diagram-3-fill me-1 text-secondary"></i>Split Route
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="sheet-footer">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <span class="small text-muted fw-semibold">Matching Packages</span>
+          <span class="badge bg-dark mono" id="driversZipPreviewCount">0 packages</span>
+        </div>
+        <button type="button" class="btn primary w-100 py-2.5 fw-bold" onclick="applyDriversZipFilter()">
+          Apply Filter
+        </button>
+      </div>
+    </div>
+
+    <!-- SHEET 4: PRE-EXPORT STATUS AUDIT ("SAFETY GATE" DRAWER) -->
+    <div class="offcanvas offcanvas-bottom route-bottom-sheet" tabindex="-1" id="statusAuditSheet" aria-labelledby="statusAuditSheetLabel">
+      <div class="sheet-drag-handle"></div>
+      <div class="offcanvas-header sheet-header">
+        <button type="button" class="sheet-back-btn" data-bs-dismiss="offcanvas">
+          <i class="bi bi-arrow-left"></i> Back to Scanner
+        </button>
+        <span class="sheet-title" id="statusAuditSheetLabel">Pre-Export Status Audit</span>
+        <span class="badge bg-light text-dark border" id="auditTargetBadge" style="font-size:10.5px;">Audit</span>
+      </div>
+      <div class="offcanvas-body sheet-body">
+        <!-- Scope & Delta Quick Toggle -->
+        <div class="d-flex align-items-center justify-content-between p-2 px-2.5 rounded-3 bg-light border mb-2.5">
+          <div class="small fw-semibold text-dark text-truncate me-2" id="auditScopeDescription">Active Route Selection</div>
+          <div class="form-check form-switch mb-0 flex-shrink-0" id="auditDeltaOnlyWrap">
+            <input class="form-check-input" type="checkbox" role="switch" id="auditOnlyDeltaCheck" onchange="refreshPreExportAuditUI()">
+            <label class="form-check-label small fw-bold text-success" for="auditOnlyDeltaCheck" style="font-size:11.5px;">Delta Only</label>
+          </div>
+        </div>
+
+        <!-- 1. Live Status Breakdown Pills -->
+        <div class="audit-breakdown-grid mb-3">
+          <div class="audit-stat-pill scanned">
+            <span class="audit-stat-num" id="auditCountScanned">0</span>
+            <span class="audit-stat-lbl">Scanned</span>
+          </div>
+          <div class="audit-stat-pill loaded">
+            <span class="audit-stat-num" id="auditCountLoaded">0</span>
+            <span class="audit-stat-lbl">Loaded</span>
+          </div>
+          <div class="audit-stat-pill blank">
+            <span class="audit-stat-num" id="auditCountBlank">0</span>
+            <span class="audit-stat-lbl">Blank / Unscanned</span>
+          </div>
+        </div>
+
+        <!-- 2. Mixed-Status Warning Card (Prominent Amber/Red Flag) -->
+        <div id="auditMixedWarningCard" class="audit-warning-card mb-3" style="display:none;">
+          <div class="d-flex align-items-start gap-2 mb-1.5">
+            <i class="bi bi-exclamation-triangle-fill text-danger fs-5 flex-shrink-0 mt-0.5"></i>
+            <div>
+              <div class="fw-bold text-danger" style="font-size:12.5px;" id="auditMixedWarningTitle">
+                Mixed Status Detected: Unscanned Rows Found
+              </div>
+              <div class="small text-dark" style="font-size:11px;">
+                Blank / null <code>Last Event</code> rows are mixed with Scanned/Loaded items. Unscanned stops are excluded by default so they don't silently leak into Circuit or Bulk Display:
+              </div>
+            </div>
+          </div>
+          <div class="audit-unscanned-list" id="auditUnscannedList"></div>
+        </div>
+
+        <!-- 3. Status Toggle Presets & Checkboxes -->
+        <div class="sheet-section mb-2">
+          <label class="sheet-label">Include Statuses in Output</label>
+          <div class="d-grid gap-1.5 mb-2" style="grid-template-columns: repeat(3, 1fr);">
+            <button type="button" class="audit-preset-btn active" id="auditPresetScannedLoaded" onclick="setAuditStatusPreset('scanned_loaded')">
+              Scanned + Loaded
+            </button>
+            <button type="button" class="audit-preset-btn" id="auditPresetScannedOnly" onclick="setAuditStatusPreset('scanned_only')">
+              Scanned Only
+            </button>
+            <button type="button" class="audit-preset-btn" id="auditPresetAll" onclick="setAuditStatusPreset('all')">
+              All (Incl. Blank)
+            </button>
+          </div>
+          <div class="d-flex flex-wrap gap-3 px-1 pt-1">
+            <label class="form-check-label small fw-semibold d-flex align-items-center gap-1.5">
+              <input type="checkbox" class="form-check-input mt-0" id="auditIncScanned" checked onchange="onAuditManualCheckChange()">
+              <span>Scanned</span>
+            </label>
+            <label class="form-check-label small fw-semibold d-flex align-items-center gap-1.5">
+              <input type="checkbox" class="form-check-input mt-0" id="auditIncLoaded" checked onchange="onAuditManualCheckChange()">
+              <span>Loaded</span>
+            </label>
+            <label class="form-check-label small fw-semibold d-flex align-items-center gap-1.5">
+              <input type="checkbox" class="form-check-input mt-0" id="auditIncBlank" onchange="onAuditManualCheckChange()">
+              <span>Blank / Unscanned</span>
+            </label>
+          </div>
+        </div>
+      </div>
+      <div class="sheet-footer">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <span class="small text-muted fw-semibold">Strict Numeric <code>Seq #</code> Sort</span>
+          <span class="badge bg-dark mono" id="auditFinalReadyCount">0 stops ready</span>
+        </div>
+        <div class="d-flex gap-2">
+          <button type="button" class="btn ghost py-2.5 px-3 fw-bold flex-shrink-0" onclick="copyAuditedSequenceBarcodes()" title="One-click copy newline-delimited barcodes in Seq No order">
+            <i class="bi bi-clipboard-check me-1"></i>Copy Barcodes
+          </button>
+          <button type="button" class="btn primary py-2.5 fw-bold flex-grow-1" id="auditConfirmPrimaryBtn" onclick="executeAuditedOutput()">
+            Confirm &amp; Proceed
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- SHEET 5: ROUTE SUMMARY & LIVE SCAN LOG -->
+    <div class="offcanvas offcanvas-bottom route-bottom-sheet" tabindex="-1" id="routeSummarySheet" aria-labelledby="routeSummarySheetLabel">
+      <div class="sheet-drag-handle"></div>
+      <div class="offcanvas-header sheet-header">
+        <button type="button" class="sheet-back-btn" data-bs-dismiss="offcanvas">
+          <i class="bi bi-arrow-left"></i> Back to Scanner
+        </button>
+        <span class="sheet-title" id="routeSummarySheetLabel">Route Summary</span>
+        <span class="chip active" id="preloadSessionChip" style="font-size:10px;">ACTIVE</span>
+      </div>
+      <div class="offcanvas-body sheet-body">
+        <div class="mb-2">
+          <div class="fw-bold text-dark" id="preloadSessionFilename" style="font-size:14px;">manifest.csv</div>
+          <div class="small text-muted" id="preloadSessionTime" style="font-size:11.5px;">Loaded Just Now</div>
+        </div>
+
+        <div class="stat-strip mb-2">
+          <div class="stat-cell">
+            <div class="stat-num" id="preloadTotalCount">0</div>
+            <div class="stat-label">Total</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-num" style="color:var(--success)" id="preloadScannedCount">0</div>
+            <div class="stat-label">Scanned</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-num" style="color:var(--warn)" id="preloadPendingCount">0</div>
+            <div class="stat-label">Pending</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-num" style="color:var(--blue)" id="preloadProgressPercent">0%</div>
+            <div class="stat-label">Progress</div>
+          </div>
+        </div>
+
+        <div class="progress-row mb-3">
+          <div class="progress-track"><div class="progress-fill" id="preloadProgressFill"></div></div>
+          <div class="progress-pct" id="preloadProgressFraction">0 / 0</div>
+        </div>
+
+        <div class="mb-3">
+          <div class="small fw-bold text-muted mb-1">Team Driver Routes</div>
+          <div class="driver-card-strip" id="preloadDriversSummaryStrip"></div>
+        </div>
+
+        <div>
+          <div class="small fw-bold text-muted mb-1 d-flex justify-content-between">
+            <span>Recent Live Scans</span>
+            <span id="preloadLiveScanCount">0</span>
+          </div>
+          <div id="preloadLiveScanFeed">
+            <p class="text-muted small text-center py-2 mb-0">No in-app scans recorded yet</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- BULK BARCODE VIEWER MODAL (Audited Scannable Sequence Output A) -->
+    <div class="modal fade" id="bulkBarcodeViewerModal" tabindex="-1" aria-labelledby="bulkBarcodeViewerModalLabel" aria-hidden="true">
+      <div class="modal-dialog modal-fullscreen-sm-down modal-lg modal-dialog-scrollable">
+        <div class="modal-content" style="background:var(--paper);">
+          <div class="modal-header py-2.5 px-3 bg-white border-bottom sticky-top">
+            <div>
+              <h6 class="modal-title fw-bold mb-0 d-flex align-items-center gap-2" id="bulkBarcodeViewerModalLabel">
+                <i class="bi bi-upc-scan" style="color:var(--accent);"></i>
+                <span>Bulk Barcode Display</span>
+                <span class="badge bg-dark mono" id="viewerModalCountBadge" style="font-size:11px;">0</span>
+              </h6>
+              <div class="small text-muted" style="font-size:11px;" id="viewerModalSubtitle">Strict numeric Seq # order · Recorded in Session Ledger</div>
+            </div>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close" onclick="stopViewerAutoScroll()"></button>
+          </div>
+          <div class="bg-white border-bottom px-3 py-2 d-flex align-items-center justify-content-between gap-2 flex-wrap">
+            <div class="d-flex align-items-center gap-1.5">
+              <button type="button" class="btn ghost btn-sm py-1 px-2.5 fw-semibold" onclick="copyViewerSequenceBarcodes()">
+                <i class="bi bi-clipboard-check me-1 text-success"></i>Copy Sequence Barcodes
+              </button>
+              <button type="button" class="btn ghost btn-sm py-1 px-2.5 fw-semibold" onclick="openViewerInBulkTaskTab()">
+                <i class="bi bi-box-arrow-up-right me-1 text-primary"></i>Bulk Task Tab
+              </button>
+            </div>
+            <div class="d-flex align-items-center gap-1.5 ms-auto">
+              <select id="viewerScrollSpeed" class="form-select form-select-sm py-1" style="width:auto; font-size:11.5px;">
+                <option value="1.2">Slow</option>
+                <option value="2.5" selected>Medium</option>
+                <option value="4.5">Fast</option>
+              </select>
+              <button type="button" class="btn primary btn-sm py-1 px-2.5 fw-bold" id="viewerAutoScrollBtn" onclick="toggleViewerAutoScroll()">
+                <i class="bi bi-play-fill me-0.5"></i>Auto Scroll
+              </button>
+            </div>
+          </div>
+          <div class="modal-body p-3" id="viewerModalScrollBody">
+            <div id="viewerModalCardsContainer" class="d-flex flex-column gap-3"></div>
+          </div>
+          <div class="modal-footer py-2 px-3 bg-white d-flex justify-content-between">
+            <button type="button" class="btn ghost btn-sm" data-bs-dismiss="modal" onclick="stopViewerAutoScroll()">Done</button>
+            <button type="button" class="btn btn-outline-primary btn-sm fw-bold" onclick="exportAuditedPdfFromViewer()">
+              <i class="bi bi-file-earmark-pdf me-1"></i>Download PDF Sheet
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- Toast Notification Element -->
     <div id="appToast" class="d-print-none"></div>

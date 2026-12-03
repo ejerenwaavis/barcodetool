@@ -1800,3 +1800,877 @@ body {
     padding-bottom: 110px !important;
   }
 }
+
+
+/* ==========================================================================
+   Delta Scan Filtering, Sequence Sub-Batching & Intentional Mobile Console
+   ========================================================================== */
+
+/* 1. Minimalist Single-Row Route Context Bar */
+#preloadStatusStrip.preload-status-strip {
+  background: #FFFFFF;
+  border-bottom: 1px solid var(--line);
+  padding: 9px 14px;
+  margin: -16px -14px 12px -14px;
+  position: relative;
+  z-index: 15;
+}
+
+.route-context-pill {
+  background: #1D63ED;
+  color: #FFFFFF;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 11px;
+  border-radius: 999px;
+  max-width: 155px;
+  letter-spacing: 0.01em;
+}
+
+.route-pkg-count {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.delta-wave-pill {
+  background: #DCFCE7;
+  color: #15803D;
+  border: 1px solid #86EFAC;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  transition: transform .12s ease, background .15s ease;
+}
+
+.delta-wave-pill:active {
+  transform: scale(0.96);
+}
+
+.delta-wave-pill .delta-tri {
+  font-size: 9px;
+  line-height: 1;
+}
+
+.route-tools-btn {
+  background: #FFFFFF;
+  border: 1px solid #CBD5E1;
+  color: #1E293B;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  position: relative;
+  transition: all .15s ease;
+}
+
+.route-tools-btn:hover,
+.route-tools-btn:active {
+  background: #F8FAFC;
+  border-color: #94A3B8;
+}
+
+.rt-active-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px rgba(255, 90, 31, 0.25);
+}
+
+.route-tools-menu {
+  min-width: 280px;
+  border-radius: 16px !important;
+  padding: 6px !important;
+  z-index: 60 !important;
+}
+
+.route-tool-item {
+  display: flex !important;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px !important;
+  border-radius: 10px;
+  white-space: normal !important;
+}
+
+.route-tool-item:hover,
+.route-tool-item:active {
+  background: #F1F5F9 !important;
+  color: var(--text) !important;
+}
+
+.rt-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  flex-shrink: 0;
+}
+
+.rt-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.rt-text strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0F172A;
+  line-height: 1.2;
+}
+
+.rt-text small {
+  font-size: 11px;
+  color: #64748B;
+  line-height: 1.25;
+}
+
+.rt-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #10B981;
+  flex-shrink: 0;
+}
+
+/* 2. Streamlined Scanner Console Card */
+.preload-console-panel {
+  border-radius: 18px !important;
+  padding: 14px !important;
+}
+
+#preloadSeqCard.preload-seq-card {
+  background: #FFF8F5;
+  border: 2px solid #FF5A1F;
+  border-radius: 14px;
+  padding: 10px 12px;
+  min-height: 106px;
+  box-shadow: 0 3px 10px rgba(255, 90, 31, 0.08);
+}
+
+.preload-seq-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #1E293B;
+}
+
+#preloadCompactCamBox.preload-compact-cam-box {
+  background: #F4F5F8;
+  border: 1.5px solid #E2E8F0;
+  border-radius: 14px;
+  min-height: 106px;
+  height: 106px;
+  box-shadow: none;
+}
+
+#preloadCamPlaceholder.preload-cam-placeholder {
+  background: #F4F5F8;
+}
+
+#preloadCamPlaceholder.preload-cam-placeholder:hover {
+  background: #ECEEF3;
+}
+
+#preloadCamPlaceholder .preload-cam-placeholder-text {
+  font-size: 13px;
+  font-weight: 700;
+  color: #1E293B;
+}
+
+.preload-readout-block {
+  padding: 4px 2px 2px 2px;
+}
+
+.preload-address-headline {
+  font-size: 15.5px;
+  font-weight: 700;
+  color: #0F172A;
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.preload-barcode-sub {
+  font-size: 13px;
+  color: #64748B;
+  font-weight: 500;
+}
+
+.scan-mode-mini-pill {
+  display: inline-flex;
+  background: #F1F5F9;
+  border: 1px solid #E2E8F0;
+  border-radius: 999px;
+  padding: 2px;
+}
+
+.scan-mode-mini-pill button {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: #64748B;
+  cursor: pointer;
+  transition: all .15s ease;
+}
+
+.scan-mode-mini-pill button.active {
+  background: #FFFFFF;
+  color: #0F172A;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.preload-sleek-input .scan-input {
+  background: #F3F4F6;
+  border: 1.5px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 11px 12px 11px 38px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.preload-sleek-input .scan-input:focus {
+  background: #FFFFFF;
+  border-color: var(--accent);
+}
+
+.preload-scan-submit-btn {
+  border-radius: 12px !important;
+  padding: 0 20px !important;
+  font-size: 14px !important;
+  font-weight: 700 !important;
+  flex-shrink: 0;
+}
+
+/* 3. Dismissible Active Filter / Split Chip Bar */
+.active-filter-chip-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #EFF6FF;
+  border: 1px solid #BFDBFE;
+  color: #1E3A8A;
+  border-radius: 12px;
+  padding: 8px 12px;
+}
+
+.chip-bar-action {
+  background: #FFFFFF;
+  border: 1px solid #BFDBFE;
+  color: #1D4ED8;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.chip-bar-action.clear {
+  color: #DC2626;
+  border-color: #FECACA;
+}
+
+/* 4. Manifest Card, Filter Pill Tabs & Two-Line Mobile Package Cards */
+.preload-manifest-panel {
+  border-radius: 18px !important;
+  padding: 14px !important;
+}
+
+.manifest-list-heading {
+  font-size: 15.5px;
+  font-weight: 800;
+  color: #0F172A;
+}
+
+.manifest-pill-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  margin-bottom: 10px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.manifest-pill-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.m-pill-tab {
+  border-radius: 999px;
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+  color: #1E293B;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all .15s ease;
+}
+
+.m-pill-tab.active {
+  background: #0A1420;
+  border-color: #0A1420;
+  color: #FFFFFF;
+}
+
+.m-pill-tab.delta-tab {
+  background: #DCFCE7;
+  border-color: #86EFAC;
+  color: #15803D;
+}
+
+.m-pill-tab.delta-tab.active {
+  background: #15803D;
+  border-color: #15803D;
+  color: #FFFFFF;
+}
+
+.preload-cards-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 500px;
+  overflow-y: auto;
+  padding-right: 2px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.pkg-mobile-card {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 14px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
+}
+
+.pkg-mobile-card.is-scanned {
+  border-color: #A7F3D0;
+  background: #FAFFFC;
+}
+
+.pkg-mobile-card.is-loaded {
+  border-color: #BFDBFE;
+  background: #F8FBFF;
+}
+
+.pkg-mobile-card.flash-highlight {
+  border-color: #10B981 !important;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+}
+
+.pkg-card-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.pkg-seq-num {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: #0F172A;
+  min-width: 40px;
+  letter-spacing: -0.02em;
+}
+
+.pkg-driver-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.pkg-route-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: #F1F5F9;
+  color: #334155;
+  border: 1px solid #E2E8F0;
+  line-height: 1.2;
+}
+
+.pkg-driver-sub {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #475569;
+  max-width: 66px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pkg-card-right {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pkg-card-line1 {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.pkg-card-addr {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #0F172A;
+  line-height: 1.28;
+  word-break: break-word;
+}
+
+.pkg-status-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.pkg-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 7px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.pkg-badge.scanned {
+  background: #DCFCE7;
+  color: #15803D;
+  border: 1px solid #86EFAC;
+}
+
+.pkg-badge.loaded {
+  background: #DBEAFE;
+  color: #1D4ED8;
+  border: 1px solid #93C5FD;
+}
+
+.pkg-badge.blank {
+  background: #F1F5F9;
+  color: #475569;
+  border: 1px solid #E2E8F0;
+}
+
+.pkg-badge.new-tag {
+  background: #ECFDF5;
+  color: #059669;
+  border: 1px solid #6EE7B7;
+}
+
+.pkg-card-line2 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.pkg-card-meta {
+  font-size: 11.8px;
+  color: #475569;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.pkg-card-barcode {
+  font-family: var(--mono);
+  font-weight: 600;
+  color: #334155;
+  word-break: break-all;
+}
+
+.pkg-card-time {
+  font-size: 11px;
+  color: #64748B;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pkg-quick-toggle {
+  background: transparent;
+  border: 1px solid #E2E8F0;
+  color: #64748B;
+  border-radius: 7px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.pkg-quick-toggle:hover,
+.pkg-quick-toggle:active {
+  background: #F1F5F9;
+  color: #0F172A;
+}
+
+/* 5. Clean 3-Button Bottom Action Bar */
+.preload-bottom-actionbar {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr 1fr;
+  gap: 8px;
+  padding: 10px 12px;
+  background: #FFFFFF;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow-sm);
+  margin-bottom: 18px;
+}
+
+.preload-bar-btn {
+  padding: 10px 8px !important;
+  font-size: 12.5px !important;
+  border-radius: 11px !important;
+  white-space: nowrap;
+  justify-content: center;
+}
+
+.preload-export-menu {
+  min-width: 265px;
+  border-radius: 16px !important;
+  padding: 6px !important;
+  font-size: 12.5px;
+}
+
+/* 6. Intentional Bottom Sheets & Pre-Export Status Audit */
+.route-bottom-sheet {
+  max-width: 620px;
+  margin: 0 auto;
+  border-radius: 22px 22px 0 0 !important;
+  height: auto !important;
+  max-height: 86vh !important;
+  border-top: 1px solid var(--line) !important;
+  box-shadow: 0 -12px 40px rgba(10, 20, 32, 0.22);
+  z-index: 1065 !important;
+}
+
+.sheet-drag-handle {
+  width: 40px;
+  height: 4px;
+  background: #CBD5E1;
+  border-radius: 999px;
+  margin: 8px auto 2px auto;
+}
+
+.sheet-header {
+  padding: 8px 16px 12px 16px !important;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sheet-back-btn {
+  background: none;
+  border: none;
+  color: #1D63ED;
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 4px 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.sheet-title {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: #0F172A;
+}
+
+.sheet-reset-btn {
+  background: none;
+  border: none;
+  color: #DC2626;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 0;
+  cursor: pointer;
+}
+
+.sheet-body {
+  padding: 14px 16px !important;
+  overflow-y: auto;
+}
+
+.sheet-label {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #475569;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin-bottom: 6px;
+}
+
+.sheet-footer {
+  padding: 12px 16px calc(14px + env(safe-area-inset-bottom)) 16px;
+  border-top: 1px solid var(--line);
+  background: #FFFFFF;
+}
+
+.preset-chip {
+  background: #F1F5F9;
+  border: 1px solid #CBD5E1;
+  color: #1E293B;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 5px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all .15s ease;
+}
+
+.preset-chip:hover,
+.preset-chip:active,
+.preset-chip.active {
+  background: #0A1420;
+  border-color: #0A1420;
+  color: #FFFFFF;
+}
+
+.adhoc-results-list {
+  max-height: 155px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #FFFFFF;
+}
+
+.adhoc-result-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid #F1F5F9;
+  font-size: 12px;
+}
+
+.adhoc-result-row:last-child {
+  border-bottom: none;
+}
+
+.override-stop-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #EFF6FF;
+  border: 1px solid #93C5FD;
+  color: #1E40AF;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
+.override-stop-chip button {
+  background: none;
+  border: none;
+  color: #1E40AF;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* Pre-Export Status Audit Breakdown & Mixed-Status Warning */
+.audit-breakdown-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.audit-stat-pill {
+  border-radius: 12px;
+  padding: 8px 6px;
+  text-align: center;
+  border: 1.5px solid transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.audit-stat-pill.scanned {
+  background: #ECFDF5;
+  border-color: #A7F3D0;
+  color: #065F46;
+}
+
+.audit-stat-pill.loaded {
+  background: #EFF6FF;
+  border-color: #BFDBFE;
+  color: #1E40AF;
+}
+
+.audit-stat-pill.blank {
+  background: #FFFBEB;
+  border-color: #FDE68A;
+  color: #92400E;
+}
+
+.audit-stat-num {
+  font-size: 1.3rem;
+  font-weight: 800;
+  font-family: var(--mono);
+  line-height: 1.1;
+}
+
+.audit-stat-lbl {
+  font-size: 10.5px;
+  font-weight: 700;
+  margin-top: 2px;
+}
+
+.audit-warning-card {
+  background: #FEF2F2;
+  border: 1.5px solid #FCA5A5;
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+
+.audit-unscanned-list {
+  max-height: 140px;
+  overflow-y: auto;
+  background: #FFFFFF;
+  border: 1px solid #FECACA;
+  border-radius: 8px;
+  padding: 4px 8px;
+}
+
+.audit-unscanned-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px solid #FEE2E2;
+  font-size: 11.5px;
+}
+
+.audit-unscanned-item:last-child {
+  border-bottom: none;
+}
+
+.audit-preset-btn {
+  background: #F8FAFC;
+  border: 1.5px solid #CBD5E1;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 7px 4px;
+  border-radius: 9px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.audit-preset-btn.active {
+  background: #0A1420;
+  border-color: #0A1420;
+  color: #FFFFFF;
+}
+
+/* Bulk Barcode Viewer Sequence Cards (Pure White High-Contrast Quiet Zone) */
+.viewer-seq-card {
+  background: #FFFFFF;
+  border: 2px solid #E2E8F0;
+  border-radius: 16px;
+  padding: 14px 16px;
+  box-shadow: 0 4px 12px rgba(10, 20, 32, 0.05);
+  text-align: center;
+}
+
+.viewer-seq-card.active-focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(255, 90, 31, 0.18);
+}
+
+.viewer-seq-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  text-align: left;
+}
+
+.viewer-seq-stamp {
+  background: #FF5A1F;
+  color: #FFFFFF;
+  font-family: var(--mono);
+  font-size: 13.5px;
+  font-weight: 800;
+  padding: 3px 10px;
+  border-radius: 8px;
+}
+
+.viewer-seq-addr {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #0F172A;
+  text-align: left;
+  margin-bottom: 8px;
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.viewer-barcode-quietzone {
+  background: #FFFFFF;
+  padding: 8px 10px 4px 10px;
+  border-radius: 10px;
+}
+
+.viewer-barcode-quietzone canvas {
+  max-width: 100%;
+  height: auto;
+}
+
+/* Upgraded Label Cards on Bulk Task Tab */
+.label-card .label-seq-header {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #0F172A;
+  margin-bottom: 3px;
+}
+
+.label-card .label-addr-line {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #475569;
+  margin-bottom: 6px;
+  line-height: 1.25;
+  word-break: break-word;
+}
