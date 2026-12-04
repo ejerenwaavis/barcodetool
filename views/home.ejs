@@ -419,11 +419,66 @@
                 </div>
               </div>
 
-              <!-- Last Scanned Readout + Subtle Mode Pill -->
+              <!-- Last Scanned Readout + Instant 1-Tap Undo + Carrier & Mode Pills -->
               <div class="preload-readout-block mb-2">
-                <div class="preload-address-headline" id="preloadLastAddress">Scan a package barcode to begin sorting</div>
-                <div class="d-flex justify-content-between align-items-center gap-2 mt-0.5 flex-wrap">
-                  <div class="preload-barcode-sub" id="preloadLastBarcode">Ready for scanner</div>
+                <div class="d-flex justify-content-between align-items-start gap-2">
+                  <div class="min-w-0 flex-grow-1">
+                    <div class="preload-address-headline" id="preloadLastAddress">Scan a package barcode to begin sorting</div>
+                    <div class="preload-barcode-sub" id="preloadLastBarcode">Ready for scanner</div>
+                  </div>
+                  <button type="button" class="scan-banner-undo-btn d-none" id="preloadUndoLastBtn" onclick="undoLastPreloadScan()" title="Revert this scan back to Pending">
+                    <i class="bi bi-arrow-counterclockwise"></i> Undo
+                  </button>
+                </div>
+
+                <div class="d-flex justify-content-between align-items-center gap-1.5 mt-2 pt-1.5 border-top flex-wrap">
+                  <!-- Compact Tappable Carrier Pattern Filter Pill -->
+                  <div class="dropdown">
+                    <button type="button" class="carrier-pattern-pill dropdown-toggle" id="scannerCarrierPillBtn" data-bs-toggle="dropdown" aria-expanded="false" title="Carrier Tracking Format Filter (Silently ignores label noise)">
+                      <i class="bi bi-shield-check text-primary"></i>
+                      <span id="scannerCarrierPillText">Carrier: Auto</span>
+                    </button>
+                    <ul class="dropdown-menu shadow border carrier-pill-menu" aria-labelledby="scannerCarrierPillBtn">
+                      <li class="px-2.5 py-1">
+                        <span class="text-uppercase fw-bold text-muted" style="font-size:9.5px; letter-spacing:0.05em;">Tracking Format Guard</span>
+                      </li>
+                      <li>
+                        <button type="button" class="dropdown-item carrier-opt-item active" data-carrier="auto" onclick="setPreloadCarrierMode('auto')">
+                          <div>
+                            <strong>Auto-Match Manifest</strong>
+                            <small class="d-block text-muted" id="carrierAutoLearnedHint">Learns prefix &amp; length from manifest</small>
+                          </div>
+                        </button>
+                      </li>
+                      <li>
+                        <button type="button" class="dropdown-item carrier-opt-item" data-carrier="ontrac" onclick="setPreloadCarrierMode('ontrac')">
+                          <div>
+                            <strong>OnTrac / LaserShip</strong>
+                            <small class="d-block text-muted mono">1LS, C##, D##, L##</small>
+                          </div>
+                        </button>
+                      </li>
+                      <li>
+                        <button type="button" class="dropdown-item carrier-opt-item" data-carrier="speedx" onclick="setPreloadCarrierMode('speedx')">
+                          <div>
+                            <strong>SpeedX</strong>
+                            <small class="d-block text-muted mono">SPX + 12+ chars</small>
+                          </div>
+                        </button>
+                      </li>
+                      <li><hr class="dropdown-divider my-1"></li>
+                      <li>
+                        <button type="button" class="dropdown-item carrier-opt-item" data-carrier="all" onclick="setPreloadCarrierMode('all')">
+                          <div>
+                            <strong>All Barcodes (No Filter)</strong>
+                            <small class="d-block text-muted">Accept any barcode format</small>
+                          </div>
+                        </button>
+                      </li>
+                    </ul>
+                  </div>
+
+                  <!-- Scan Mode Toggle Pill (Verify vs Assign Seq) -->
                   <div class="d-flex align-items-center gap-1 ms-auto">
                     <span id="preloadLastDriverRouteTag" style="display:none;"></span>
                     <div class="scan-mode-mini-pill" id="preloadScanModeGroup" title="Switch Scan Mode">
@@ -464,11 +519,15 @@
 
             <!-- 4. MANIFEST LIST & TWO-LINE MOBILE PACKAGE CARDS -->
             <div class="panel preload-manifest-panel mb-2">
-              <div class="d-flex align-items-center justify-content-between mb-2">
+              <div class="d-flex align-items-center justify-content-between gap-2 mb-2 flex-wrap">
                 <div class="manifest-list-heading">
                   Manifest (<span id="preloadShowingCount">0</span>)
                 </div>
-                <div class="d-flex align-items-center gap-2">
+                <div class="d-flex align-items-center gap-1.5 ms-auto">
+                  <button type="button" class="manifest-sort-pill" id="preloadSortToggleBtn" onclick="togglePreloadListSortMode()" title="Toggle display order between Seq # and Recent Scans First">
+                    <i class="bi bi-sort-numeric-down" id="preloadSortToggleIcon"></i>
+                    <span id="preloadSortToggleText">Sort: Seq #</span>
+                  </button>
                   <button type="button" class="btn-icon text-muted p-1" onclick="toggleManifestQuickSearch()" title="Quick search manifest">
                     <i class="bi bi-search" style="font-size:13px;"></i>
                   </button>
@@ -1422,16 +1481,18 @@
           <select id="preloadZipFilter" class="d-none"><option value="all">All Zips</option></select>
         </div>
 
-        <!-- Scanner Carrier Filter -->
+        <!-- Scanner Carrier Tracking Format Filter -->
         <div class="sheet-section mb-3">
-          <label class="sheet-label" for="preloadCarrierFilter">Scanner Symbology / Carrier Guard</label>
-          <select id="preloadCarrierFilter" class="form-select form-select-sm">
-            <option value="general">All Standard Carriers (8+ chars)</option>
-            <option value="ontrac">LaserShip / OnTrac Only</option>
-            <option value="speedx">SpeedX Only</option>
-            <option value="gopro">GoPro Only</option>
-            <option value="any">Any Barcode Length</option>
+          <label class="sheet-label" for="preloadCarrierFilter">Carrier Tracking Format Filter</label>
+          <select id="preloadCarrierFilter" class="form-select form-select-sm fw-semibold" onchange="setPreloadCarrierMode(this.value, true)">
+            <option value="auto" selected>Auto-Match Manifest (Default)</option>
+            <option value="ontrac">OnTrac / LaserShip (1LS, C##, D##, L##)</option>
+            <option value="speedx">SpeedX (SPX...)</option>
+            <option value="all">All Barcodes (No Filter)</option>
           </select>
+          <div class="small text-muted mt-1" style="font-size:11px;">
+            Silently ignores non-tracking label barcodes (5-digit zips, sort codes) without buzzing.
+          </div>
         </div>
 
         <!-- Multi-Driver Team Actions -->

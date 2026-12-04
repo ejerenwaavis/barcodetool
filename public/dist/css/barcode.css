@@ -2674,3 +2674,128 @@ body {
   line-height: 1.25;
   word-break: break-word;
 }
+
+
+/* ==========================================================================
+   Scanner UX Refinements: 1-Tap Undo, Recent Scans Sort & Carrier Pill
+   ========================================================================== */
+
+.scan-banner-undo-btn {
+  background: #FFF1F2;
+  border: 1px solid #FECDD3;
+  color: #E11D48;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: all .15s ease;
+}
+
+.scan-banner-undo-btn:hover,
+.scan-banner-undo-btn:active {
+  background: #FFE4E6;
+  border-color: #FDA4AF;
+  transform: scale(0.97);
+}
+
+.carrier-pattern-pill {
+  background: #F8FAFC;
+  border: 1px solid #CBD5E1;
+  color: #1E293B;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: all .15s ease;
+}
+
+.carrier-pattern-pill:hover,
+.carrier-pattern-pill:active {
+  background: #F1F5F9;
+  border-color: #94A3B8;
+}
+
+.carrier-pill-menu {
+  min-width: 235px;
+  border-radius: 14px !important;
+  padding: 5px !important;
+  z-index: 60 !important;
+}
+
+.carrier-opt-item {
+  border-radius: 9px;
+  padding: 6px 10px !important;
+  font-size: 12px;
+  white-space: normal !important;
+}
+
+.carrier-opt-item strong {
+  font-size: 12px;
+  color: #0F172A;
+}
+
+.carrier-opt-item small {
+  font-size: 10.5px;
+}
+
+.carrier-opt-item.active,
+.carrier-opt-item:active {
+  background: #EFF6FF !important;
+  color: #1D4ED8 !important;
+}
+
+.carrier-opt-item.active strong {
+  color: #1D4ED8;
+}
+
+.manifest-sort-pill {
+  background: #F8FAFC;
+  border: 1px solid #CBD5E1;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all .15s ease;
+}
+
+.manifest-sort-pill:hover,
+.manifest-sort-pill:active {
+  background: #F1F5F9;
+}
+
+.manifest-sort-pill.recent-active {
+  background: #EFF6FF;
+  border-color: #93C5FD;
+  color: #1D4ED8;
+}
+
+.pkg-quick-toggle.is-undo {
+  background: #FFF1F2;
+  border-color: #FECDD3;
+  color: #E11D48;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.pkg-quick-toggle.is-undo:hover,
+.pkg-quick-toggle.is-undo:active {
+  background: #FFE4E6;
+  color: #BE123C;
+}
