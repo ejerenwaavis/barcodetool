@@ -872,6 +872,7 @@ function triggerPreloadHaptic() {
 function togglePreloadVoice() {
   preloadVoiceEnabled = !preloadVoiceEnabled;
   $('#preloadVoiceIcon').css('color', preloadVoiceEnabled ? 'var(--accent)' : 'var(--muted)');
+  if (typeof persistUserPrefs === 'function') persistUserPrefs();
   if (preloadVoiceEnabled) {
     speakText("Voice announcements on");
     showToast("Voice announcements enabled", "ok");
@@ -900,6 +901,7 @@ function togglePreloadSound() {
     icon.className = preloadSoundEnabled ? 'bi bi-volume-up-fill' : 'bi bi-volume-mute-fill';
     icon.style.color = preloadSoundEnabled ? 'var(--accent)' : 'var(--muted)';
   }
+  if (typeof persistUserPrefs === 'function') persistUserPrefs();
   showToast(preloadSoundEnabled ? 'Scan sound enabled' : 'Scan sound muted', preloadSoundEnabled ? 'ok' : '');
 }
 
@@ -910,6 +912,7 @@ function togglePreloadVibrate() {
     icon.className = preloadVibrateEnabled ? 'bi bi-phone-vibrate' : 'bi bi-phone';
     icon.style.color = preloadVibrateEnabled ? 'var(--accent)' : 'var(--muted)';
   }
+  if (typeof persistUserPrefs === 'function') persistUserPrefs();
   showToast(preloadVibrateEnabled ? 'Haptic vibration enabled' : 'Haptic vibration disabled', preloadVibrateEnabled ? 'ok' : '');
 }
 
@@ -1287,6 +1290,7 @@ function setPreloadCarrierMode(mode, silent = false) {
   preloadCarrierMode = normalizeCarrierModeValue(mode);
   updateCarrierPillUI();
   savePreloadSession();
+  if (typeof persistUserPrefs === 'function') persistUserPrefs();
   if (!silent) {
     const names = {
       auto: `Carrier filter: Auto-Match (${learnedCarrierProfile.label})`,
@@ -1327,6 +1331,7 @@ function togglePreloadListSortMode() {
   preloadListSortMode = preloadListSortMode === 'recent' ? 'seq' : 'recent';
   updateSortToggleUI();
   savePreloadSession();
+  if (typeof persistUserPrefs === 'function') persistUserPrefs();
   renderPreloadTable();
 }
 
@@ -1338,9 +1343,253 @@ function updateSortToggleUI() {
   $('#preloadSortToggleText').text(isRecent ? 'Recent First' : 'Sort: Seq #');
 }
 
-function savePreloadSession() {
+/* -------------------------------------------------- IndexedDB Zero-Prompt Vault, Rolling Session History & MongoDB / ACED SSO Sync -------------------------------------------------- */
+
+const IDB_NAME = 'BarcodeToolVaultDB';
+const IDB_VERSION = 1;
+const GUEST_DEVICE_KEY = 'aced_barcode_device_id_v1';
+const USER_PREFS_LS_KEY = 'aced_barcode_user_prefs_v1';
+
+let userRetentionDays = 3; // 3 | 7 | 10
+let acedAuthState = {
+  authenticated: false,
+  user: null,
+  mongoConnected: false,
+  hubUrl: 'https://aceddivision.com',
+  ssoLoginUrl: '',
+  cloudHistory: []
+};
+let preMergeCheckpointSession = null;
+let pendingMergePlan = null;
+let cloudSyncDebounceTimer = null;
+let pendingOfflineSync = false;
+
+function getApiBasePath() {
+  const domEl = document.getElementById('domain');
+  const dom = domEl ? (domEl.getAttribute('domain') || '').trim() : '';
+  return (dom ? dom.replace(/\/$/, '') : '') + '/api/barcode';
+}
+
+function getOrCreateGuestDeviceId() {
+  try {
+    let id = localStorage.getItem(GUEST_DEVICE_KEY);
+    if (!id) {
+      id = 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
+      localStorage.setItem(GUEST_DEVICE_KEY, id);
+    }
+    return id;
+  } catch (e) {
+    return 'dev_ephemeral_001';
+  }
+}
+
+function openVaultDB() {
+  return new Promise((resolve) => {
+    if (typeof indexedDB === 'undefined' || !indexedDB) {
+      resolve(null);
+      return;
+    }
+    try {
+      const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+      req.onupgradeneeded = function(evt) {
+        const db = evt.target.result;
+        if (!db.objectStoreNames.contains('kv')) {
+          db.createObjectStore('kv');
+        }
+        if (!db.objectStoreNames.contains('history')) {
+          db.createObjectStore('history', { keyPath: 'sessionId' });
+        }
+      };
+      req.onsuccess = function(evt) { resolve(evt.target.result); };
+      req.onerror = function() { resolve(null); };
+    } catch (e) {
+      resolve(null);
+    }
+  });
+}
+
+async function idbSetKV(key, value) {
+  const db = await openVaultDB();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction('kv', 'readwrite');
+      tx.objectStore('kv').put(value, key);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch (e) { resolve(false); }
+  });
+}
+
+async function idbGetKV(key) {
+  const db = await openVaultDB();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction('kv', 'readonly');
+      const req = tx.objectStore('kv').get(key);
+      req.onsuccess = () => resolve(req.result !== undefined ? req.result : null);
+      req.onerror = () => resolve(null);
+    } catch (e) { resolve(null); }
+  });
+}
+
+async function idbPutHistory(snapshot) {
+  const db = await openVaultDB();
+  if (!db || !snapshot || !snapshot.sessionId) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction('history', 'readwrite');
+      tx.objectStore('history').put(snapshot);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch (e) { resolve(false); }
+  });
+}
+
+async function idbGetAllHistory() {
+  const db = await openVaultDB();
+  if (!db) return [];
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction('history', 'readonly');
+      const req = tx.objectStore('history').getAll();
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+      req.onerror = () => resolve([]);
+    } catch (e) { resolve([]); }
+  });
+}
+
+async function idbDeleteHistory(sessionId) {
+  const db = await openVaultDB();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction('history', 'readwrite');
+      tx.objectStore('history').delete(sessionId);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch (e) { resolve(false); }
+  });
+}
+
+async function purgeExpiredLocalHistory() {
+  const all = await idbGetAllHistory();
+  const now = Date.now();
+  const sorted = all.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+  for (let i = 0; i < sorted.length; i++) {
+    const item = sorted[i];
+    if ((item.expiresAt && now > item.expiresAt) || i >= 30) {
+      await idbDeleteHistory(item.sessionId);
+    }
+  }
+}
+
+function buildSessionSnapshotPayload(sessionObj, reasonLabel) {
+  if (!sessionObj || !Array.isArray(sessionObj.packages) || !sessionObj.packages.length) return null;
+  const now = Date.now();
+  const retentionMs = ([3, 7, 10].includes(userRetentionDays) ? userRetentionDays : 3) * 24 * 3600 * 1000;
+  const scannedCount = sessionObj.packages.filter(p => p.status === 'prescanned' || getEffectivePkgStatus(p) !== 'blank').length;
+  const routeName = (sessionObj.routes && sessionObj.routes[0] && sessionObj.routes[0].fullLabel) || 'Active Route';
+  const driverName = (sessionObj.routes && sessionObj.routes[0] && sessionObj.routes[0].driverName) || 'Driver 1';
+
+  return {
+    sessionId: 'snap_' + now + '_' + Math.random().toString(36).slice(2, 7),
+    sourceSessionId: sessionObj.sessionId || '',
+    routeName,
+    driverName,
+    filename: sessionObj.filename || 'manifest.csv',
+    reason: reasonLabel || 'Checkpoint',
+    status: 'archived',
+    scannedCount,
+    totalCount: sessionObj.packages.length,
+    routes: JSON.parse(JSON.stringify(sessionObj.routes || [])),
+    filters: {
+      scanMode: preloadScanMode,
+      listSortMode: preloadListSortMode,
+      carrierMode: preloadCarrierMode,
+      driverFilter: preloadDriverFilter,
+      zipLocks: Array.from(preloadZipLocks),
+      deltaFilter: preloadDeltaFilter,
+      seqFilter: preloadSeqFilter
+    },
+    packages: JSON.parse(JSON.stringify(sessionObj.packages)),
+    createdAt: now,
+    updatedAt: now,
+    expiresAt: now + retentionMs
+  };
+}
+
+async function saveHistoryCheckpoint(reasonLabel, isPreMerge = false) {
+  if (!preloadSession || !preloadSession.packages || !preloadSession.packages.length) return null;
+  const snap = buildSessionSnapshotPayload(preloadSession, reasonLabel);
+  if (!snap) return null;
+
+  await idbPutHistory(snap);
+  if (isPreMerge) {
+    preMergeCheckpointSession = JSON.parse(JSON.stringify(preloadSession));
+    await idbSetKV('pre_merge_checkpoint', preMergeCheckpointSession);
+    $('#rtUndoLastMergeItem').removeClass('d-none');
+  }
+  await purgeExpiredLocalHistory();
+
+  // Sync checkpoint asynchronously to MongoDB
+  syncToCloudServer({ snapshot: snap });
+  return snap;
+}
+
+function hydrateSessionObject(parsed) {
+  if (!parsed || !Array.isArray(parsed.packages) || !parsed.packages.length) return false;
+  if (!parsed.sessionId) {
+    parsed.sessionId = 'sess_' + (parsed.timestamp || Date.now()) + '_' + Math.random().toString(36).slice(2, 6);
+  }
+  preloadSession = parsed;
+  preloadSession.active = true;
+
+  const flt = parsed.filters || parsed;
+  if (flt.scanMode) preloadScanMode = flt.scanMode;
+  if (flt.listSortMode) preloadListSortMode = flt.listSortMode;
+  if (flt.carrierMode) preloadCarrierMode = normalizeCarrierModeValue(flt.carrierMode);
+  if (flt.driverFilter) preloadDriverFilter = flt.driverFilter;
+  if (Array.isArray(flt.zipLocks)) preloadZipLocks = new Set(flt.zipLocks);
+  if (flt.deltaFilter) preloadDeltaFilter = Object.assign({ afterTime: '', unexportedOnly: false }, flt.deltaFilter);
+  if (flt.seqFilter) preloadSeqFilter = Object.assign({ rangesText: '', excludeText: '', adHocIncludeIds: [] }, flt.seqFilter);
+
+  preloadSession.packages.forEach((p, idx) => {
+    if (p.origIndex === undefined) p.origIndex = idx;
+    if (!p.fullAddress || !p.cardAddress) {
+      const addrObj = parseStructuredAddress(p.primaryAddr || p.address, p.unit, p.city, p.state, p.zip);
+      p.addressLine1 = addrObj.addressLine1;
+      p.city = addrObj.city;
+      p.state = addrObj.state;
+      p.zip = addrObj.postalCode;
+      p.fullAddress = addrObj.fullAddress;
+      p.cardAddress = addrObj.cardAddress;
+    }
+  });
+
+  if (!preloadSession.routes || !preloadSession.routes.length) {
+    preloadSession.routes = [{
+      id: 'route_1',
+      driverName: parsed.driverName || 'Driver 1',
+      routeLabel: 'Route 1',
+      fullLabel: parsed.routeName || 'Driver 1 — Route 1',
+      shortCode: 'D-R1',
+      color: DRIVER_COLORS[0],
+      filename: parsed.filename || 'manifest.csv',
+      courier: parsed.courier || 'General'
+    }];
+  }
+  return true;
+}
+
+function savePreloadSession(skipCloudDebounce = false) {
   try {
     if (preloadSession && preloadSession.active && preloadSession.packages && preloadSession.packages.length) {
+      if (!preloadSession.sessionId) {
+        preloadSession.sessionId = 'sess_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      }
+      preloadSession.updatedAt = Date.now();
       preloadSession.scanMode = preloadScanMode;
       preloadSession.listSortMode = preloadListSortMode;
       preloadSession.carrierMode = preloadCarrierMode;
@@ -1348,29 +1597,340 @@ function savePreloadSession() {
       preloadSession.zipLocks = Array.from(preloadZipLocks);
       preloadSession.deltaFilter = preloadDeltaFilter;
       preloadSession.seqFilter = preloadSeqFilter;
-      localStorage.setItem(PRELOAD_STORAGE_KEY, JSON.stringify(preloadSession));
+
+      // 1. Immediate synchronous mirror + IndexedDB write
+      try { localStorage.setItem(PRELOAD_STORAGE_KEY, JSON.stringify(preloadSession)); } catch (e) {}
+      idbSetKV('active_session', preloadSession);
+
+      // 2. Debounced asynchronous MongoDB sync
+      if (!skipCloudDebounce) {
+        scheduleCloudSessionSync();
+      }
     } else {
-      localStorage.removeItem(PRELOAD_STORAGE_KEY);
+      try { localStorage.removeItem(PRELOAD_STORAGE_KEY); } catch (e) {}
+      idbSetKV('active_session', null);
     }
   } catch (e) {
     console.warn("Failed to persist preload session", e);
   }
 }
 
-function checkPreloadStorage() {
+function scheduleCloudSessionSync() {
+  if (cloudSyncDebounceTimer) clearTimeout(cloudSyncDebounceTimer);
+  cloudSyncDebounceTimer = setTimeout(() => {
+    syncActiveSessionToCloud();
+  }, 1100);
+}
+
+function buildActiveCloudPayload() {
+  if (!preloadSession || !preloadSession.active || !preloadSession.packages || !preloadSession.packages.length) return null;
+  const scannedCount = preloadSession.packages.filter(p => p.status === 'prescanned' || getEffectivePkgStatus(p) !== 'blank').length;
+  const routeName = (preloadSession.routes && preloadSession.routes[0] && preloadSession.routes[0].fullLabel) || 'Active Route';
+  const driverName = (preloadSession.routes && preloadSession.routes[0] && preloadSession.routes[0].driverName) || 'Driver 1';
+  return {
+    sessionId: preloadSession.sessionId,
+    active: true,
+    routeName,
+    driverName,
+    filename: preloadSession.filename || 'manifest.csv',
+    timestamp: preloadSession.timestamp || Date.now(),
+    scannedCount,
+    routes: preloadSession.routes || [],
+    filters: {
+      scanMode: preloadScanMode,
+      listSortMode: preloadListSortMode,
+      carrierMode: preloadCarrierMode,
+      driverFilter: preloadDriverFilter,
+      zipLocks: Array.from(preloadZipLocks),
+      deltaFilter: preloadDeltaFilter,
+      seqFilter: preloadSeqFilter
+    },
+    packages: preloadSession.packages
+  };
+}
+
+async function syncToCloudServer(extraBody = {}) {
+  if (typeof fetch !== 'function') return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    pendingOfflineSync = true;
+    updateSyncStatusPillUI();
+    return;
+  }
+
   try {
-    const saved = localStorage.getItem(PRELOAD_STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (parsed && parsed.packages && parsed.packages.length) {
-        const scannedCount = parsed.packages.filter(p => getEffectivePkgStatus(p) !== 'blank').length;
-        $('#preloadResumeDetails').text(`${scannedCount} of ${parsed.packages.length} active (${parsed.filename || 'Manifest'})`);
-        $('#preloadResumeBanner').removeClass('d-none').addClass('d-flex').show();
-        return;
-      }
+    const ledger = loadExportLedger();
+    const exportLedgerArr = ledger && ledger.barcodes ? Object.keys(ledger.barcodes) : [];
+    const payload = Object.assign({
+      guestDeviceId: getOrCreateGuestDeviceId(),
+      retentionDays: userRetentionDays,
+      exportLedger: exportLedgerArr
+    }, extraBody);
+
+    const resp = await fetch(getApiBasePath() + '/session/sync', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-aced-device-id': getOrCreateGuestDeviceId()
+      },
+      credentials: 'same-origin',
+      body: JSON.stringify(payload)
+    });
+
+    if (resp.ok) {
+      const data = await resp.json();
+      acedAuthState.mongoConnected = Boolean(data.mongoConnected);
+      pendingOfflineSync = false;
+      updateSyncStatusPillUI();
     }
-    $('#preloadResumeBanner').addClass('d-none').removeClass('d-flex').hide();
+  } catch (e) {
+    pendingOfflineSync = true;
+    updateSyncStatusPillUI();
+  }
+}
+
+function syncActiveSessionToCloud() {
+  const activePayload = buildActiveCloudPayload();
+  if (!activePayload) return;
+  syncToCloudServer({ activeSession: activePayload });
+}
+
+function applyUserPrefsObject(prefs, applySortToActive = false) {
+  if (!prefs) return;
+  if ([3, 7, 10].includes(Number(prefs.defaultRetentionDays))) {
+    userRetentionDays = Number(prefs.defaultRetentionDays);
+  }
+  if (prefs.soundEnabled !== undefined) {
+    preloadSoundEnabled = Boolean(prefs.soundEnabled);
+    const sIcon = document.getElementById('preloadSoundIcon');
+    if (sIcon) {
+      sIcon.className = preloadSoundEnabled ? 'bi bi-volume-up-fill' : 'bi bi-volume-mute-fill';
+      sIcon.style.color = preloadSoundEnabled ? 'var(--accent)' : 'var(--muted)';
+    }
+  }
+  if (prefs.voiceEnabled !== undefined) {
+    preloadVoiceEnabled = Boolean(prefs.voiceEnabled);
+    $('#preloadVoiceIcon').css('color', preloadVoiceEnabled ? 'var(--accent)' : 'var(--muted)');
+  }
+  if (prefs.hapticEnabled !== undefined) {
+    preloadVibrateEnabled = Boolean(prefs.hapticEnabled);
+    const vIcon = document.getElementById('preloadVibrateIcon');
+    if (vIcon) {
+      vIcon.className = preloadVibrateEnabled ? 'bi bi-phone-vibrate' : 'bi bi-phone';
+      vIcon.style.color = preloadVibrateEnabled ? 'var(--accent)' : 'var(--muted)';
+    }
+  }
+  if (prefs.carrierFilter) {
+    preloadCarrierMode = normalizeCarrierModeValue(prefs.carrierFilter);
+    updateCarrierPillUI();
+  }
+  if (applySortToActive && (prefs.defaultSortOrder === 'recent' || prefs.defaultSortOrder === 'seq')) {
+    preloadListSortMode = prefs.defaultSortOrder;
+    updateSortToggleUI();
+  }
+  updateRetentionToggleUI();
+}
+
+async function persistUserPrefs() {
+  const prefsObj = {
+    defaultRetentionDays: userRetentionDays,
+    carrierFilter: preloadCarrierMode,
+    soundEnabled: preloadSoundEnabled,
+    voiceEnabled: preloadVoiceEnabled,
+    hapticEnabled: preloadVibrateEnabled,
+    defaultSortOrder: preloadListSortMode,
+    updatedAt: Date.now()
+  };
+
+  try { localStorage.setItem(USER_PREFS_LS_KEY, JSON.stringify(prefsObj)); } catch (e) {}
+  idbSetKV('user_prefs', prefsObj);
+
+  if (typeof fetch === 'function' && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+    try {
+      await fetch(getApiBasePath() + '/preferences', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-aced-device-id': getOrCreateGuestDeviceId()
+        },
+        credentials: 'same-origin',
+        body: JSON.stringify(prefsObj)
+      });
+    } catch (e) {}
+  }
+}
+
+function setRetentionDaysPreference(days) {
+  if (![3, 7, 10].includes(Number(days))) return;
+  userRetentionDays = Number(days);
+  updateRetentionToggleUI();
+  persistUserPrefs();
+  showToast(`Session History retention set to ${userRetentionDays} days`, 'ok');
+}
+
+function updateRetentionToggleUI() {
+  $('#retentionDaysToggleGroup button').removeClass('active');
+  $(`#retentionDaysToggleGroup button[data-days="${userRetentionDays}"]`).addClass('active');
+}
+
+function updateSyncStatusPillUI() {
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  const dot = $('#syncDotEl, #sheetSyncStatusDot');
+  dot.removeClass('local offline');
+
+  const timeNow = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+  if (isOffline) {
+    dot.addClass('offline');
+    $('#syncStateText').text('Offline Local');
+    $('#sheetSyncStatusTitle').text('Offline — Saved in Device IndexedDB');
+    $('#sheetSyncStatusSub').text('Will auto-sync when connection returns');
+  } else if (acedAuthState.mongoConnected) {
+    $('#syncStateText').text('Synced ' + timeNow);
+    $('#sheetSyncStatusTitle').text('Cloud & IndexedDB Synced');
+    $('#sheetSyncStatusSub').text(acedAuthState.authenticated ? ('Synced to MongoDB Atlas as ' + acedAuthState.user.name) : 'Synced (Device Vault + MongoDB)');
+  } else {
+    dot.addClass('local');
+    $('#syncStateText').text('Vault Saved ' + timeNow);
+    $('#sheetSyncStatusTitle').text('IndexedDB Zero-Loss Vault Active');
+    $('#sheetSyncStatusSub').text('Every scan saved instantaneously on device');
+  }
+
+  // Update Header Account / Hub Pill
+  if (acedAuthState.authenticated && acedAuthState.user) {
+    $('#headerSignInIcon').addClass('d-none');
+    $('#headerUserInitials').removeClass('d-none').text(acedAuthState.user.initials || 'AD');
+    $('#headerUserLabel').text(acedAuthState.user.name || 'Account');
+    $('#acedSignedInPanel').show();
+    $('#acedSignedOutPanel').hide();
+    $('#sheetUserAvatar').text(acedAuthState.user.initials || 'AD');
+    $('#sheetUserName').text(acedAuthState.user.name || 'Operator');
+    $('#sheetUserEmail').text(acedAuthState.user.email || acedAuthState.user.userId || 'ACED SSO Active');
+  } else {
+    $('#headerSignInIcon').removeClass('d-none');
+    $('#headerUserInitials').addClass('d-none');
+    $('#headerUserLabel').text('Sign In');
+    $('#acedSignedInPanel').hide();
+    $('#acedSignedOutPanel').show();
+  }
+
+  if (acedAuthState.ssoLoginUrl) {
+    const callbackUrl = window.location.origin + getApiBasePath() + '/auth/sso-callback?deviceId=' + encodeURIComponent(getOrCreateGuestDeviceId());
+    const sep = acedAuthState.ssoLoginUrl.includes('?') ? '&' : '?';
+    $('#ssoPortalRedirectLink').attr('href', acedAuthState.ssoLoginUrl + sep + 'redirect=' + encodeURIComponent(callbackUrl));
+    $('#ssoPortalBtnWrap').show();
+  } else {
+    $('#ssoPortalBtnWrap').hide();
+  }
+}
+
+async function bootstrapCloudAndSso() {
+  if (typeof fetch !== 'function') return;
+  try {
+    const resp = await fetch(getApiBasePath() + '/bootstrap', {
+      method: 'GET',
+      headers: { 'x-aced-device-id': getOrCreateGuestDeviceId() },
+      credentials: 'same-origin'
+    });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (!data || !data.ok) return;
+
+    acedAuthState.authenticated = Boolean(data.authenticated);
+    acedAuthState.user = data.user || null;
+    acedAuthState.mongoConnected = Boolean(data.mongoConnected);
+    if (data.hubUrl) acedAuthState.hubUrl = data.hubUrl;
+    if (data.ssoLoginUrl) acedAuthState.ssoLoginUrl = data.ssoLoginUrl;
+    acedAuthState.cloudHistory = Array.isArray(data.history) ? data.history : [];
+
+    if (data.prefs) {
+      const noLocalActive = !preloadSession || !preloadSession.active || !preloadSession.packages.length;
+      applyUserPrefsObject(data.prefs, noLocalActive);
+      idbSetKV('user_prefs', data.prefs);
+    }
+
+    // Reconcile Active Session:
+    // Case A: Local device has no active session, but MongoDB has an active session -> Auto-restore from Cloud!
+    const hasLocal = preloadSession && preloadSession.active && preloadSession.packages && preloadSession.packages.length > 0;
+    if (!hasLocal && data.activeSession && Array.isArray(data.activeSession.packages) && data.activeSession.packages.length > 0) {
+      if (hydrateSessionObject(data.activeSession)) {
+        if (Array.isArray(data.activeSession.exportLedger) && data.activeSession.exportLedger.length) {
+          recordBarcodesInSessionLedger(data.activeSession.exportLedger.map(bc => ({ barcode: bc })));
+        }
+        savePreloadSession(true);
+        renderPreloadSessionUI();
+        showToast(`Restored active route from Cloud (${preloadSession.packages.length} stops)`, 'ok');
+      }
+    } else if (hasLocal && data.mongoConnected) {
+      // Case B: Local active session exists -> ensure MongoDB is up to date (also completes Guest-to-Account migration!)
+      syncActiveSessionToCloud();
+    }
+
+    updateSyncStatusPillUI();
+  } catch (e) {
+    updateSyncStatusPillUI();
+  }
+}
+
+async function submitOperatorSignIn() {
+  const name = ($('#operatorSignInName').val() || '').trim();
+  const email = ($('#operatorSignInEmail').val() || '').trim();
+  if (!name && !email) {
+    showToast('Enter your Name or ACED Email to sign in', 'warn');
+    return;
+  }
+
+  try {
+    const resp = await fetch(getApiBasePath() + '/auth/operator-signin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        name,
+        email,
+        guestDeviceId: getOrCreateGuestDeviceId()
+      })
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) {
+      showToast((data && data.error) || 'Sign-in failed', 'err');
+      return;
+    }
+
+    acedAuthState.authenticated = true;
+    acedAuthState.user = data.user;
+    updateSyncStatusPillUI();
+
+    // Migrate & sync current local IndexedDB session + prefs to user account
+    await persistUserPrefs();
+    syncActiveSessionToCloud();
+    await bootstrapCloudAndSso();
+
+    showToast(`Signed in as ${data.user.name} • Session synced!`, 'ok');
+  } catch (e) {
+    showToast('Network error during sign-in', 'err');
+  }
+}
+
+async function logoutAcedAccount() {
+  try {
+    await fetch(getApiBasePath() + '/auth/logout', { method: 'POST', credentials: 'same-origin' });
   } catch (e) {}
+  acedAuthState.authenticated = false;
+  acedAuthState.user = null;
+  updateSyncStatusPillUI();
+  showToast('Signed out (local IndexedDB session preserved)', '');
+}
+
+function forceManualCloudSync() {
+  syncActiveSessionToCloud();
+  persistUserPrefs();
+  bootstrapCloudAndSso().then(() => {
+    showToast(acedAuthState.mongoConnected ? 'Synced with MongoDB Atlas!' : 'Saved in device IndexedDB Vault', 'ok');
+  });
+}
+
+function checkPreloadStorage() {
+  // Zero-prompt architecture: no Resume/Discard trap banner
 }
 
 function checkOutageStorage() {
@@ -1399,61 +1959,81 @@ function initPreloadScan() {
     }
   });
 
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('online', () => {
+      updateSyncStatusPillUI();
+      if (pendingOfflineSync) syncActiveSessionToCloud();
+    });
+    window.addEventListener('offline', () => updateSyncStatusPillUI());
+  }
+
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden' && cloudSyncDebounceTimer) {
+        clearTimeout(cloudSyncDebounceTimer);
+        cloudSyncDebounceTimer = null;
+        syncActiveSessionToCloud();
+      }
+    });
+  }
+
+  // 1. Load saved local preferences immediately
+  try {
+    const savedPrefs = localStorage.getItem(USER_PREFS_LS_KEY);
+    if (savedPrefs) applyUserPrefsObject(JSON.parse(savedPrefs), true);
+  } catch (e) {}
+
+  // 2. Instant Zero-Prompt Auto-Restore from localStorage mirror (0ms paint), then verify IndexedDB
+  let restoredSync = false;
   try {
     const saved = localStorage.getItem(PRELOAD_STORAGE_KEY);
     if (saved) {
       const parsed = JSON.parse(saved);
-      if (parsed && parsed.packages && parsed.packages.length) {
-        preloadSession = parsed;
-        if (parsed.scanMode) preloadScanMode = parsed.scanMode;
-        if (parsed.listSortMode) preloadListSortMode = parsed.listSortMode;
-        if (parsed.carrierMode) preloadCarrierMode = normalizeCarrierModeValue(parsed.carrierMode);
-        if (parsed.driverFilter) preloadDriverFilter = parsed.driverFilter;
-        if (Array.isArray(parsed.zipLocks)) preloadZipLocks = new Set(parsed.zipLocks);
-        if (parsed.deltaFilter) preloadDeltaFilter = Object.assign({ afterTime: '', unexportedOnly: false }, parsed.deltaFilter);
-        if (parsed.seqFilter) preloadSeqFilter = Object.assign({ rangesText: '', excludeText: '', adHocIncludeIds: [] }, parsed.seqFilter);
-
-        // Backfill structured fields on legacy saved packages if missing
-        preloadSession.packages.forEach((p, idx) => {
-          if (p.origIndex === undefined) p.origIndex = idx;
-          if (!p.fullAddress || !p.cardAddress) {
-            const addrObj = parseStructuredAddress(p.primaryAddr || p.address, p.unit, p.city, p.state, p.zip);
-            p.addressLine1 = addrObj.addressLine1;
-            p.city = addrObj.city;
-            p.state = addrObj.state;
-            p.zip = addrObj.postalCode;
-            p.fullAddress = addrObj.fullAddress;
-            p.cardAddress = addrObj.cardAddress;
-          }
-        });
-
-        if (!parsed.routes || !parsed.routes.length) {
-          parsed.routes = [{
-            id: 'route_1',
-            driverName: 'Driver 1',
-            routeLabel: 'Route 1',
-            fullLabel: 'Driver 1 — Route 1',
-            shortCode: 'D-R1',
-            color: DRIVER_COLORS[0],
-            filename: parsed.filename || 'manifest.csv',
-            courier: parsed.courier || 'General'
-          }];
-        }
-
-        const activeCount = preloadSession.packages.filter(p => getEffectivePkgStatus(p) !== 'blank').length;
-        $('#preloadResumeDetails').text(
-          `${activeCount} of ${preloadSession.packages.length} ready (${preloadSession.filename || 'Manifest'})`
-        );
-        $('#preloadResumeBanner').removeClass('d-none').addClass('d-flex');
-      } else {
-        $('#preloadResumeBanner').addClass('d-none').removeClass('d-flex');
+      if (hydrateSessionObject(parsed)) {
+        restoredSync = true;
+        renderPreloadSessionUI();
       }
-    } else {
-      $('#preloadResumeBanner').addClass('d-none').removeClass('d-flex');
     }
-  } catch (e) {
-    console.warn("Error checking saved preload session", e);
-  }
+  } catch (e) {}
+
+  // 3. Check IndexedDB asynchronously (handles >5MB manifests & pre-merge checkpoints) + Cloud Bootstrap
+  (async function() {
+    try {
+      const [idbPrefs, idbActive, idbPreMerge] = await Promise.all([
+        idbGetKV('user_prefs'),
+        idbGetKV('active_session'),
+        idbGetKV('pre_merge_checkpoint')
+      ]);
+
+      if (idbPrefs) {
+        applyUserPrefsObject(idbPrefs, !restoredSync);
+      }
+
+      if (idbPreMerge && Array.isArray(idbPreMerge.packages) && idbPreMerge.packages.length) {
+        preMergeCheckpointSession = idbPreMerge;
+        $('#rtUndoLastMergeItem').removeClass('d-none');
+      }
+
+      if (idbActive && idbActive.active && Array.isArray(idbActive.packages) && idbActive.packages.length) {
+        const lsUpdated = (preloadSession && preloadSession.updatedAt) || 0;
+        const idbUpdated = idbActive.updatedAt || 0;
+        if (!restoredSync || idbUpdated > lsUpdated) {
+          if (hydrateSessionObject(idbActive)) {
+            renderPreloadSessionUI();
+          }
+        }
+      } else if (restoredSync) {
+        // Migrate legacy localStorage session into IndexedDB automatically
+        idbSetKV('active_session', preloadSession);
+      }
+
+      await purgeExpiredLocalHistory();
+      updateSyncStatusPillUI();
+      await bootstrapCloudAndSso();
+    } catch (e) {
+      console.warn("Async Vault init warning:", e);
+    }
+  })();
 }
 
 function initPreloadDropZone() {
@@ -1980,8 +2560,19 @@ function processRawManifestRows(rows, filename, fileFormat, customDriverName, cu
   if (!preloadSession.nextAssignSeq) preloadSession.nextAssignSeq = 1;
   preloadScanMode = isUnsequenced ? 'assign' : 'verify';
 
+  if (!preloadSession.sessionId) {
+    preloadSession.sessionId = 'sess_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+  }
+  if (!appendMode && !isRefreshWave) {
+    preMergeCheckpointSession = null;
+    idbSetKV('pre_merge_checkpoint', null);
+    $('#rtUndoLastMergeItem').addClass('d-none');
+  }
   savePreloadSession();
   renderPreloadSessionUI();
+  if (!appendMode) {
+    saveHistoryCheckpoint('Initial Upload', false);
+  }
 
   // Check if Session Export Ledger detects a Delta Wave!
   const deltaItems = getDeltaNewPackages(preloadSession.packages);
@@ -2197,12 +2788,20 @@ function resumePreloadSession() {
   setTimeout(() => $('#preloadScanInput').focus(), 200);
 }
 
-function confirmResetPreload(fromBanner) {
-  if (!fromBanner && preloadSession && preloadSession.active) {
-    if (!confirm('Load a new manifest? (Your processed Export Ledger for today is kept safe for Late-Wave diffing.)')) {
-      return;
-    }
+async function startNewManifestWithAutoArchive() {
+  if (preloadSession && preloadSession.active && preloadSession.packages && preloadSession.packages.length) {
+    await saveHistoryCheckpoint('Archived Route', false);
+    syncToCloudServer({ archiveActive: true });
+    showToast('Current route archived to Session History • Ready for new manifest', 'ok');
   }
+  resetActivePreloadStateToUploadView();
+}
+
+function confirmResetPreload(fromBanner) {
+  startNewManifestWithAutoArchive();
+}
+
+function resetActivePreloadStateToUploadView() {
 
   stopPreloadCamera();
   preloadSession = { filename: '', timestamp: 0, packages: [], routes: [], active: false };
@@ -2330,9 +2929,14 @@ function getDeltaNewPackages(pkgList) {
 
   const overlapCount = list.filter(p => isBarcodeInExportLedger(p.barcode, ledger)).length;
   const hasTimeCutoff = Boolean(preloadDeltaFilter && preloadDeltaFilter.afterTime);
+  const hasMergedNew = list.some(p => p.isMergedNew);
 
   if (hasTimeCutoff) {
     return list.filter(p => matchesAfterTimeCutoff(p, preloadDeltaFilter.afterTime) && !isBarcodeInExportLedger(p.barcode, ledger));
+  }
+
+  if (hasMergedNew) {
+    return list.filter(p => (p.isMergedNew || (overlapCount > 0 && !isBarcodeInExportLedger(p.barcode, ledger))) && !isBarcodeInExportLedger(p.barcode, ledger));
   }
 
   if (overlapCount > 0) {
@@ -2346,6 +2950,7 @@ function isPkgDeltaNew(pkg, ledgerInstance, hasManifestOverlap, hasTimeCutoff) {
   if (!pkg) return false;
   const ledger = ledgerInstance || loadExportLedger();
   if (isBarcodeInExportLedger(pkg.barcode, ledger)) return false;
+  if (pkg.isMergedNew) return true;
   if (hasTimeCutoff) return matchesAfterTimeCutoff(pkg, preloadDeltaFilter.afterTime);
   if (hasManifestOverlap) return true;
   return false;
@@ -2414,6 +3019,16 @@ function closeBottomSheet(sheetId) {
 }
 
 function openRouteToolSheet(toolName) {
+  if (toolName === 'sessionHistory') {
+    renderSessionHistoryVault();
+    openBottomSheet('sessionHistorySheet');
+    return;
+  }
+  if (toolName === 'accountHub') {
+    updateSyncStatusPillUI();
+    openBottomSheet('acedAccountSheet');
+    return;
+  }
   if (!preloadSession || !preloadSession.packages) return;
 
   if (toolName === 'lateWave') {
@@ -2722,6 +3337,594 @@ function clearAllRouteToolFilters() {
   renderPreloadTable();
   showToast('Cleared active Route Tools filters', '');
 }
+
+/* -------------------------------------------------- Live Manifest "Full Sync" & 4-Bucket Delta Merge Engine -------------------------------------------------- */
+
+function triggerSyncMergeUpload() {
+  if (!preloadSession || !preloadSession.active || !preloadSession.packages || !preloadSession.packages.length) {
+    const f = document.getElementById('preloadFileInput');
+    if (f) f.click();
+    return;
+  }
+  const el = document.getElementById('syncMergeFileInput');
+  if (el) el.click();
+}
+
+// Keep legacy alias pointing to non-destructive Full-Sync Merge
+function triggerRefreshManifestUpload() {
+  triggerSyncMergeUpload();
+}
+
+async function handleSyncMergeFile(file) {
+  if (!file) return;
+  if (!preloadSession || !preloadSession.active || !preloadSession.packages || !preloadSession.packages.length) {
+    handlePreloadFileInput(file, false);
+    return;
+  }
+
+  const name = file.name || 'updated_manifest.csv';
+  const lowerName = name.toLowerCase();
+  showToast('Analyzing ' + name + ' for Full-Sync Merge...', '');
+
+  try {
+    let incomingRows = [];
+    if (lowerName.endsWith('.zip')) {
+      if (typeof JSZip === 'undefined') {
+        showToast('ZIP library not loaded', 'err');
+        return;
+      }
+      const zip = await JSZip.loadAsync(file);
+      const entries = [];
+      zip.forEach((relPath, entry) => {
+        if (!entry.dir && !relPath.startsWith('__MACOSX/')) {
+          const lr = relPath.toLowerCase();
+          if (lr.endsWith('.csv') || lr.endsWith('.tsv') || lr.endsWith('.txt') || lr.endsWith('.xlsx') || lr.endsWith('.xls')) {
+            entries.push({ path: relPath, entry });
+          }
+        }
+      });
+      for (const item of entries) {
+        const il = item.path.toLowerCase();
+        if (il.endsWith('.xlsx') || il.endsWith('.xls')) {
+          const buf = await item.entry.async('arraybuffer');
+          const wb = XLSX.read(new Uint8Array(buf), { type: 'array' });
+          incomingRows = incomingRows.concat(extractRowsFromWorkbook(wb));
+        } else {
+          const txt = await item.entry.async('string');
+          const parsed = Papa.parse(txt.trim(), { header: true, skipEmptyLines: 'greedy' });
+          if (parsed && parsed.data) incomingRows = incomingRows.concat(parsed.data);
+        }
+      }
+    } else if (lowerName.endsWith('.xlsx') || lowerName.endsWith('.xls')) {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(new Uint8Array(buf), { type: 'array' });
+      incomingRows = extractRowsFromWorkbook(wb);
+    } else {
+      const txt = await file.text();
+      const parsed = Papa.parse(txt.trim(), { header: true, skipEmptyLines: 'greedy' });
+      if (parsed && parsed.data) incomingRows = parsed.data;
+    }
+
+    if (!incomingRows || !incomingRows.length) {
+      showToast('No readable rows found in uploaded file', 'err');
+      return;
+    }
+
+    openManifestMergePreview(incomingRows, name);
+  } catch (err) {
+    console.error(err);
+    showToast('Failed to read sync file: ' + err.message, 'err');
+  }
+}
+
+function parseRowsToNormalizedCandidatePackages(rows, filename) {
+  if (!rows || !rows.length) return [];
+  const sampleRow = rows.find(r => r && Object.keys(r).length > 0) || rows[0];
+  const keys = Object.keys(sampleRow);
+
+  function findKey(aliases, excludeSeq = false, excludedRawKeys = []) {
+    for (const a of aliases) {
+      const found = keys.find(k => {
+        if (excludedRawKeys.includes(k)) return false;
+        const clean = normalizeHeaderKey(k);
+        if (excludeSeq && isExcludedSeqHeader(clean)) return false;
+        return clean === a;
+      });
+      if (found) return found;
+    }
+    for (const a of aliases) {
+      const found = keys.find(k => {
+        if (excludedRawKeys.includes(k)) return false;
+        const clean = normalizeHeaderKey(k);
+        if (excludeSeq && isExcludedSeqHeader(clean)) return false;
+        if (a.length <= 3) return clean === a || clean.startsWith(a) || clean.endsWith(a);
+        return clean.includes(a);
+      });
+      if (found) return found;
+    }
+    return null;
+  }
+
+  const seqKey = findKey(['seqno', 'sequenceno', 'seq', 'sequence', 'sequencenumber', 'stopnumber', 'stopno', 'stop', 'callsequence', 'routesequence', 'routingsort', 'seqnum', 'stopnum', 'deliverysequence', 'sortnumber'], true);
+  let barcodeKey = findKey(['barcode', 'trackingno', 'trackingnumber', 'tracking', 'packageid', 'packageidentification', 'pkgid', 'tba', 'lasershipbarcode', 'awb', 'label', 'trackingcode', 'waybill', 'parcelno', 'parcelid']);
+
+  if (!barcodeKey) {
+    const testSamples = rows.slice(0, 15);
+    const patternRegex = /^(?:SPX[A-Z0-9]+|1LS[A-Z0-9]+|L[A-Z]{2}\d+|TBA\d+|C12[A-Z0-9]+|D100[A-Z0-9]+|[A-Z0-9]{10,32})$/i;
+    let bestKey = null, bestScore = 0;
+    keys.forEach(k => {
+      let score = 0;
+      testSamples.forEach(r => { if (patternRegex.test(String(r[k] || '').trim())) score++; });
+      if (score > bestScore && score >= Math.min(3, testSamples.length)) { bestScore = score; bestKey = k; }
+    });
+    if (bestKey) barcodeKey = bestKey;
+  }
+
+  const addressKey = findKey(['address', 'streetaddress', 'addressline1', 'address1', 'deliveryaddress', 'destaddress', 'destination', 'street', 'fulladdress', 'addr']);
+  const unitKey = findKey(['unit', 'addressline2', 'address2', 'apt', 'suite', 'ste', 'apartment', 'bldg', 'building', 'unitnumber']);
+  const zipKey = findKey(['zipcode', 'zip', 'postalcode', 'postal', 'postcode', 'pincode']);
+  const cityKey = findKey(['city', 'town', 'municipality']);
+  const stateKey = findKey(['state', 'province', 'st']);
+  const lastEventTimeKey = findKey(['lasteventtime', 'lastscantime', 'eventtime', 'eventtimestamp', 'scantime', 'scantimestamp', 'loadedtime', 'lastupdated', 'updatedat', 'timestamp']);
+  const lastEventKey = findKey(['lastevent', 'eventstatus', 'scanstatus', 'loadstatus', 'packagestatus', 'manifeststatus', 'event', 'status'], false, [lastEventTimeKey, stateKey].filter(Boolean));
+  const recipientKey = findKey(['recipientname', 'consignee', 'consigneename', 'customer', 'customername', 'recipient', 'contactname', 'name']);
+  const phoneKey = findKey(['recipientphone', 'consigneephone', 'phone', 'contact', 'telephone', 'tel', 'cell', 'mobile', 'phoneno']);
+  const routeKey = findKey(['route', 'routecode', 'batch', 'batchid', 'routeno', 'routename', 'driverroute']);
+  const weightKey = findKey(['weight', 'pkgweight', 'packageweight', 'weightlbs', 'weightkg']);
+
+  const defaultRoute = (preloadSession && preloadSession.routes && preloadSession.routes[0]) || {
+    id: 'route_1', driverName: 'Driver 1', routeLabel: 'Route 1', fullLabel: 'Driver 1 — Route 1', shortCode: 'D-R1', color: DRIVER_COLORS[0]
+  };
+
+  const mapByBarcode = new Map();
+  rows.forEach((row, idx) => {
+    let rawBarcode = (barcodeKey && row[barcodeKey] !== undefined ? String(row[barcodeKey]) : '').trim();
+    if (!rawBarcode && Object.values(row).length) {
+      const vals = Object.values(row).map(v => String(v || '').trim()).filter(Boolean);
+      const cand = vals.find(v => /^(?:SPX|1LS|L[A-Z]{2}|TBA|[A-Z0-9]{10,32})/i.test(v));
+      if (cand) rawBarcode = cand;
+    }
+    if (!rawBarcode) return;
+
+    let cleanBarcode = rawBarcode.replace(/["']/g, '').trim().toUpperCase();
+    if (cleanBarcode.includes('|')) cleanBarcode = cleanBarcode.split('|')[0].trim();
+    if (!cleanBarcode) return;
+
+    const rawSeq = (seqKey && row[seqKey] !== undefined ? String(row[seqKey]) : '').trim();
+    const primaryAddr = (addressKey && row[addressKey] !== undefined ? String(row[addressKey]) : '').trim();
+    const unit = (unitKey && row[unitKey] !== undefined ? String(row[unitKey]) : '').trim();
+    const zip = (zipKey && row[zipKey] !== undefined ? String(row[zipKey]) : '').trim();
+    const city = (cityKey && row[cityKey] !== undefined ? String(row[cityKey]) : '').trim();
+    const state = (stateKey && row[stateKey] !== undefined ? String(row[stateKey]) : '').trim();
+    const rawLastEvent = (lastEventKey && row[lastEventKey] !== undefined ? String(row[lastEventKey]) : '').trim();
+    const rawLastEventTime = (lastEventTimeKey && row[lastEventTimeKey] !== undefined ? String(row[lastEventTimeKey]) : '').trim();
+
+    const addrInfo = parseStructuredAddress(primaryAddr, unit, city, state, zip);
+    const timeInfo = parseManifestTimestamp(rawLastEventTime);
+
+    mapByBarcode.set(cleanBarcode, {
+      id: 'pkg_sync_' + Date.now() + '_' + idx,
+      barcode: cleanBarcode,
+      seq: rawSeq || '?',
+      address: addrInfo.fullAddress,
+      cardAddress: addrInfo.cardAddress,
+      addressLine1: addrInfo.addressLine1,
+      primaryAddr: primaryAddr || addrInfo.addressLine1,
+      unit: addrInfo.unit,
+      zip: addrInfo.postalCode,
+      city: addrInfo.city,
+      state: addrInfo.state,
+      rawLastEvent,
+      rawLastEventTime,
+      eventTimestampMs: timeInfo.timestampMs,
+      formattedEventTime: timeInfo.formattedTime,
+      eventMinutesOfDay: timeInfo.minutesOfDay,
+      eventDateStr: timeInfo.dateStr,
+      recipient: (recipientKey && row[recipientKey] !== undefined ? String(row[recipientKey]) : '').trim(),
+      phone: (phoneKey && row[phoneKey] !== undefined ? String(row[phoneKey]) : '').trim(),
+      route: (routeKey && row[routeKey] !== undefined ? String(row[routeKey]) : '').trim(),
+      weight: (weightKey && row[weightKey] !== undefined ? String(row[weightKey]) : '').trim(),
+      routeId: defaultRoute.id,
+      driverName: defaultRoute.driverName,
+      routeLabel: defaultRoute.routeLabel,
+      fullLabel: defaultRoute.fullLabel,
+      routeShortCode: defaultRoute.shortCode,
+      routeColor: defaultRoute.color,
+      status: 'pending',
+      scannedAt: null,
+      origIndex: idx
+    });
+  });
+
+  return Array.from(mapByBarcode.values());
+}
+
+function computeManifestMergePlan(existingPackages, incomingPackages, filename) {
+  const existingByBc = new Map();
+  existingPackages.forEach(p => {
+    if (p && p.barcode) existingByBc.set(String(p.barcode).trim().toUpperCase(), p);
+  });
+
+  const incomingByBc = new Map();
+  incomingPackages.forEach(p => {
+    if (p && p.barcode) incomingByBc.set(String(p.barcode).trim().toUpperCase(), p);
+  });
+
+  const retainedScanned = [];
+  const retainedAll = [];
+  const newlyAdded = [];
+  const removedAll = [];
+  const pullOffVan = [];
+  const shifted = [];
+  const mergedPackages = [];
+
+  // Process incoming rows in order (preserving existing scans, timestamps, driver splits, and custom sequences!)
+  incomingPackages.forEach((inc, idx) => {
+    const prev = existingByBc.get(inc.barcode);
+    if (prev) {
+      const cloned = Object.assign({}, prev);
+      const oldSeq = String(prev.seq || '?').trim();
+      const newSeq = String(inc.seq || '?').trim();
+      const oldEvent = String(prev.rawLastEvent || '').trim();
+      const newEvent = String(inc.rawLastEvent || '').trim();
+
+      let seqChanged = false;
+      let eventChanged = false;
+
+      // Preserve custom assigned sequence if incoming manifest has '?' or '0', otherwise apply incoming Seq No
+      if (newSeq !== '?' && newSeq !== '' && !(newSeq === '0' && oldSeq !== '0' && oldSeq !== '?')) {
+        if (newSeq !== oldSeq) {
+          seqChanged = true;
+          cloned.seq = newSeq;
+        }
+      }
+
+      if (newEvent !== oldEvent && (newEvent || oldEvent)) {
+        eventChanged = true;
+        cloned.rawLastEvent = inc.rawLastEvent;
+      }
+
+      if (inc.rawLastEventTime) {
+        cloned.rawLastEventTime = inc.rawLastEventTime;
+        cloned.eventTimestampMs = inc.eventTimestampMs;
+        cloned.formattedEventTime = inc.formattedEventTime;
+        cloned.eventMinutesOfDay = inc.eventMinutesOfDay;
+        cloned.eventDateStr = inc.eventDateStr;
+      }
+
+      // Refresh address fields if incoming has non-empty address
+      if (inc.primaryAddr && inc.primaryAddr !== 'No address specified') {
+        cloned.address = inc.address;
+        cloned.cardAddress = inc.cardAddress;
+        cloned.addressLine1 = inc.addressLine1;
+        cloned.primaryAddr = inc.primaryAddr;
+        cloned.unit = inc.unit || cloned.unit;
+        cloned.zip = inc.zip || cloned.zip;
+        cloned.city = inc.city || cloned.city;
+        cloned.state = inc.state || cloned.state;
+      }
+
+      cloned.origIndex = idx;
+      mergedPackages.push(cloned);
+      retainedAll.push(cloned);
+
+      if (prev.status === 'prescanned') {
+        retainedScanned.push(cloned);
+      }
+
+      if (seqChanged || eventChanged) {
+        shifted.push({
+          pkg: cloned,
+          oldSeq,
+          newSeq: cloned.seq,
+          oldEvent: oldEvent || 'Blank',
+          newEvent: cloned.rawLastEvent || 'Blank',
+          seqChanged,
+          eventChanged
+        });
+      }
+    } else {
+      const addedPkg = Object.assign({}, inc, {
+        status: 'pending',
+        scannedAt: null,
+        isMergedNew: true,
+        origIndex: idx
+      });
+      mergedPackages.push(addedPkg);
+      newlyAdded.push(addedPkg);
+    }
+  });
+
+  // Identify Removed / Dropped stops (and flag any that were ALREADY SCANNED!)
+  existingPackages.forEach(prev => {
+    const bc = String(prev.barcode || '').trim().toUpperCase();
+    if (!incomingByBc.has(bc)) {
+      removedAll.push(prev);
+      if (prev.status === 'prescanned') {
+        pullOffVan.push(prev);
+      }
+    }
+  });
+
+  return {
+    filename: filename || 'updated_manifest.csv',
+    mergedPackages,
+    retainedScanned,
+    retainedAll,
+    newlyAdded,
+    removedAll,
+    pullOffVan,
+    shifted
+  };
+}
+
+function openManifestMergePreview(incomingRows, filename) {
+  const incomingNormalized = parseRowsToNormalizedCandidatePackages(incomingRows, filename);
+  if (!incomingNormalized.length) {
+    showToast('No valid barcodes found in sync file', 'err');
+    return;
+  }
+
+  pendingMergePlan = computeManifestMergePlan(preloadSession.packages, incomingNormalized, filename);
+
+  $('#mergePreviewFilename').text(pendingMergePlan.filename);
+  $('#mergePreviewTotalBadge').text(`${pendingMergePlan.mergedPackages.length} stops`);
+
+  // Render Red PULL OFF VAN alert if any removed package was already scanned!
+  if (pendingMergePlan.pullOffVan.length > 0) {
+    $('#mergePullOffCount').text(pendingMergePlan.pullOffVan.length);
+    $('#mergePullOffList').html(
+      sortPackagesBySequenceNumeric(pendingMergePlan.pullOffVan).map(p => `
+        <div class="merge-row-item">
+          <div>
+            <strong class="mono text-danger">#${escapeHtml(String(p.seq))}</strong>
+            <span class="mono fw-bold text-dark ms-1">${escapeHtml(p.barcode)}</span>
+            <div class="text-dark fw-semibold" style="font-size:11px;">${escapeHtml(p.cardAddress || p.address)}</div>
+          </div>
+          <span class="badge bg-danger text-white">PULL OFF</span>
+        </div>
+      `).join('')
+    );
+    $('#mergePullOffVanAlert').show();
+  } else {
+    $('#mergePullOffVanAlert').hide();
+  }
+
+  // Bucket 1: Retained
+  $('#mergeCountRetained').text(pendingMergePlan.retainedScanned.length);
+  $('#mergeRetainedSub').text(`${pendingMergePlan.retainedScanned.length} scanned kept intact (${pendingMergePlan.retainedAll.length} total retained)`);
+  $('#mergeListRetained').html(
+    pendingMergePlan.retainedScanned.length
+      ? sortPackagesBySequenceNumeric(pendingMergePlan.retainedScanned).map(p => `
+          <div class="merge-row-item">
+            <span class="text-truncate"><strong class="mono text-primary">#${escapeHtml(String(p.seq))}</strong> · ${escapeHtml(p.cardAddress || p.address)}</span>
+            <span class="mono text-muted" style="font-size:10.5px;">${escapeHtml(p.barcode)}</span>
+          </div>
+        `).join('')
+      : '<div class="text-muted py-1">0 previously scanned items in retained set.</div>'
+  );
+
+  // Bucket 2: Newly Added
+  $('#mergeCountAdded').text('+' + pendingMergePlan.newlyAdded.length);
+  $('#mergeListAdded').html(
+    pendingMergePlan.newlyAdded.length
+      ? sortPackagesBySequenceNumeric(pendingMergePlan.newlyAdded).map(p => `
+          <div class="merge-row-item">
+            <span class="text-truncate"><strong class="mono text-success">#${escapeHtml(String(p.seq))}</strong> · ${escapeHtml(p.cardAddress || p.address)}</span>
+            <span class="mono text-muted" style="font-size:10.5px;">${escapeHtml(p.barcode)}</span>
+          </div>
+        `).join('')
+      : '<div class="text-muted py-1">No new packages added in this file.</div>'
+  );
+
+  // Bucket 3: Removed / Dropped
+  $('#mergeCountRemoved').text('-' + pendingMergePlan.removedAll.length);
+  $('#mergeListRemoved').html(
+    pendingMergePlan.removedAll.length
+      ? sortPackagesBySequenceNumeric(pendingMergePlan.removedAll).map(p => `
+          <div class="merge-row-item">
+            <span class="text-truncate">
+              <strong class="mono text-danger">#${escapeHtml(String(p.seq))}</strong> · ${escapeHtml(p.cardAddress || p.address)}
+              ${p.status === 'prescanned' ? '<span class="badge bg-danger ms-1" style="font-size:9.5px;">WAS SCANNED</span>' : ''}
+            </span>
+            <span class="mono text-muted" style="font-size:10.5px;">${escapeHtml(p.barcode)}</span>
+          </div>
+        `).join('')
+      : '<div class="text-muted py-1">No stops removed.</div>'
+  );
+
+  // Bucket 4: Sequence / Status Shifts
+  $('#mergeCountShifted').text(pendingMergePlan.shifted.length);
+  $('#mergeListShifted').html(
+    pendingMergePlan.shifted.length
+      ? pendingMergePlan.shifted.map(item => {
+          const diffs = [];
+          if (item.seqChanged) diffs.push(`Seq #${escapeHtml(item.oldSeq)} → #${escapeHtml(item.newSeq)}`);
+          if (item.eventChanged) diffs.push(`${escapeHtml(item.oldEvent)} → ${escapeHtml(item.newEvent)}`);
+          return `
+            <div class="merge-row-item">
+              <span class="text-truncate"><strong class="mono">#${escapeHtml(String(item.pkg.seq))}</strong> · ${escapeHtml(item.pkg.cardAddress || item.pkg.address)}</span>
+              <span class="badge bg-warning-subtle text-warning-emphasis border flex-shrink-0" style="font-size:10px;">${diffs.join(' · ')}</span>
+            </div>
+          `;
+        }).join('')
+      : '<div class="text-muted py-1">No sequence or event status shifts.</div>'
+  );
+
+  $('#commitMergePrimaryBtn').text(`Apply Full-Sync Merge (${pendingMergePlan.mergedPackages.length} stops)`);
+  openBottomSheet('mergePreviewSheet');
+}
+
+async function commitManifestMerge() {
+  if (!pendingMergePlan || !preloadSession) return;
+
+  // 1. Save Pre-Merge Checkpoint to Session History & Undo slot BEFORE applying
+  await saveHistoryCheckpoint('Pre-Merge Checkpoint', true);
+
+  // 2. Apply merged state
+  preloadSession.packages = pendingMergePlan.mergedPackages;
+  preloadSession.filename = pendingMergePlan.filename;
+  preloadSession.timestamp = Date.now();
+
+  const addedCnt = pendingMergePlan.newlyAdded.length;
+  const droppedCnt = pendingMergePlan.removedAll.length;
+  const retainedCnt = pendingMergePlan.retainedScanned.length;
+  const pullCnt = pendingMergePlan.pullOffVan.length;
+
+  pendingMergePlan = null;
+  closeBottomSheet('mergePreviewSheet');
+
+  savePreloadSession();
+  renderPreloadSessionUI();
+
+  if (pullCnt > 0) {
+    playPreloadAudio('unknown');
+    showToast(`Merged! ⚠️ PULL ${pullCnt} DROPPED PACKAGE(S) OFF VAN! (+${addedCnt} new, ${retainedCnt} scans kept)`, 'warn');
+  } else {
+    playPreloadAudio('success');
+    showToast(`Full-Sync complete: +${addedCnt} new, -${droppedCnt} dropped • ${retainedCnt} scans preserved!`, 'ok');
+  }
+}
+
+async function undoLastManifestMerge() {
+  let checkpoint = preMergeCheckpointSession;
+  if (!checkpoint) {
+    checkpoint = await idbGetKV('pre_merge_checkpoint');
+  }
+  if (!checkpoint || !Array.isArray(checkpoint.packages) || !checkpoint.packages.length) {
+    showToast('No merge checkpoint available to undo', 'warn');
+    return;
+  }
+
+  hydrateSessionObject(JSON.parse(JSON.stringify(checkpoint)));
+  preMergeCheckpointSession = null;
+  await idbSetKV('pre_merge_checkpoint', null);
+  $('#rtUndoLastMergeItem').addClass('d-none');
+
+  savePreloadSession();
+  renderPreloadSessionUI();
+  showToast('Undid merge — restored pre-merge checkpoint!', 'ok');
+}
+
+/* -------------------------------------------------- Rolling Session History Vault UI -------------------------------------------------- */
+
+async function renderSessionHistoryVault() {
+  updateRetentionToggleUI();
+  const container = $('#sessionHistoryListContainer');
+  container.html('<div class="text-center py-3 text-muted small">Loading Vault snapshots...</div>');
+
+  await purgeExpiredLocalHistory();
+  const localItems = await idbGetAllHistory();
+
+  // Merge local IndexedDB snapshots + MongoDB cloud summaries (deduped by sessionId)
+  const combinedMap = new Map();
+  localItems.forEach(item => {
+    if (item && item.sessionId) {
+      combinedMap.set(item.sessionId, Object.assign({ source: 'local' }, item));
+    }
+  });
+  (acedAuthState.cloudHistory || []).forEach(cItem => {
+    if (cItem && cItem.sessionId && !combinedMap.has(cItem.sessionId)) {
+      combinedMap.set(cItem.sessionId, Object.assign({ source: 'cloud' }, cItem));
+    }
+  });
+
+  const allSnapshots = Array.from(combinedMap.values()).sort((a, b) => {
+    const tA = new Date(a.updatedAt || a.createdAt || 0).getTime();
+    const tB = new Date(b.updatedAt || b.createdAt || 0).getTime();
+    return tB - tA;
+  });
+
+  $('#historyVaultCountBadge').text(`${allSnapshots.length} saved`);
+
+  if (!allSnapshots.length) {
+    container.html('<div class="text-center py-4 text-muted small border rounded-3 bg-light">No archived sessions in your retention window yet.<br>Checkpoints save automatically on upload, merge, and new manifest.</div>');
+    return;
+  }
+
+  const html = allSnapshots.map(snap => {
+    const total = Number(snap.totalCount || (snap.packages && snap.packages.length) || 0);
+    const scanned = Number(snap.scannedCount || 0);
+    const pct = total > 0 ? Math.min(100, Math.round((scanned / total) * 100)) : 0;
+    const dt = new Date(snap.updatedAt || snap.createdAt || Date.now());
+    const timeLabel = dt.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' · ' + dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const isCurrentActive = preloadSession && preloadSession.active && preloadSession.sessionId === snap.sessionId;
+
+    return `
+      <div class="history-vault-card ${isCurrentActive ? 'is-current' : ''}">
+        <div class="min-w-0 flex-grow-1">
+          <div class="d-flex align-items-center gap-1.5 flex-wrap mb-0.5">
+            <strong class="text-dark text-truncate" style="font-size:13px; max-width:190px;">${escapeHtml(snap.routeName || 'Route')}</strong>
+            <span class="badge bg-light text-secondary border" style="font-size:9.5px;">${escapeHtml(snap.reason || snap.status || 'Saved')}</span>
+            ${snap.source === 'cloud' ? '<i class="bi bi-cloud-check text-primary" style="font-size:11px;" title="Stored in MongoDB Atlas"></i>' : ''}
+          </div>
+          <div class="text-muted text-truncate" style="font-size:11px;">
+            ${escapeHtml(snap.filename || 'manifest.csv')} • ${escapeHtml(timeLabel)}
+          </div>
+          <div class="d-flex align-items-center gap-2 mt-1">
+            <span class="mono fw-bold text-success" style="font-size:11px;">${scanned} / ${total} scanned</span>
+            <div class="history-mini-progress">
+              <div class="history-mini-progress-fill" style="width:${pct}%;"></div>
+            </div>
+          </div>
+        </div>
+        <div class="flex-shrink-0">
+          ${isCurrentActive
+            ? '<span class="badge bg-primary-subtle text-primary border border-primary-subtle">Current</span>'
+            : `<button type="button" class="btn btn-sm primary py-1 px-2.5 fw-bold" style="font-size:11.5px;" onclick="restoreSessionFromVault('${escapeHtml(snap.sessionId)}')">Restore</button>`
+          }
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  container.html(html);
+}
+
+async function restoreSessionFromVault(targetSessionId) {
+  if (!targetSessionId) return;
+
+  // Find snapshot in local IndexedDB first, otherwise fetch full snapshot from MongoDB
+  const localAll = await idbGetAllHistory();
+  let snapDoc = localAll.find(s => s.sessionId === targetSessionId);
+
+  if (!snapDoc || !Array.isArray(snapDoc.packages) || !snapDoc.packages.length) {
+    try {
+      showToast('Fetching session from MongoDB Cloud...', '');
+      const resp = await fetch(getApiBasePath() + '/session/' + encodeURIComponent(targetSessionId), {
+        method: 'GET',
+        headers: { 'x-aced-device-id': getOrCreateGuestDeviceId() },
+        credentials: 'same-origin'
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data && data.ok && data.session) snapDoc = data.session;
+      }
+    } catch (e) {}
+  }
+
+  if (!snapDoc || !Array.isArray(snapDoc.packages) || !snapDoc.packages.length) {
+    showToast('Could not load session snapshot packages', 'err');
+    return;
+  }
+
+  // Safely checkpoint current active session before switching if different
+  if (preloadSession && preloadSession.active && preloadSession.packages && preloadSession.packages.length && preloadSession.sessionId !== targetSessionId) {
+    await saveHistoryCheckpoint('Auto-Saved Before Restore', false);
+  }
+
+  const restoredCopy = JSON.parse(JSON.stringify(snapDoc));
+  restoredCopy.sessionId = 'sess_restored_' + Date.now();
+  restoredCopy.active = true;
+
+  if (hydrateSessionObject(restoredCopy)) {
+    closeBottomSheet('sessionHistorySheet');
+    savePreloadSession();
+    renderPreloadSessionUI();
+    showToast(`Restored "${snapDoc.routeName || snapDoc.filename}" (${snapDoc.packages.length} stops)!`, 'ok');
+  }
+}
+
 
 /* -------------------------------------------------- Main Scan View Rendering & Two-Line Cards -------------------------------------------------- */
 

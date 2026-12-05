@@ -22,12 +22,21 @@
           </div>
           <span class="brand-name">Barcode</span>
         </a>
-        <div style="display:flex; align-items:center; gap:12px;">
-          <div class="sync">
-            <span class="sync-dot"></span>
+        <div class="d-flex align-items-center gap-2">
+          <div class="sync" id="headerSyncPill" onclick="openRouteToolSheet('accountHub')" style="cursor:pointer;" title="Cloud &amp; IndexedDB Vault Status">
+            <span class="sync-dot" id="syncDotEl"></span>
             <span id="syncStateText">Synced</span>
           </div>
-          <div class="avatar" title="All Tools" data-bs-toggle="modal" data-bs-target="#moreToolsModal" style="cursor:pointer;">AD</div>
+          <button type="button" class="aced-hub-pill" id="acedHeaderUserBtn" onclick="openRouteToolSheet('accountHub')" title="Account, Preferences &amp; ACED Apps Hub">
+            <% if (typeof acedUser !== 'undefined' && acedUser) { %>
+              <span class="hub-avatar-mini" id="headerUserInitials"><%= acedUser.initials %></span>
+              <span class="hub-user-label" id="headerUserLabel"><%= acedUser.name %></span>
+            <% } else { %>
+              <i class="bi bi-person-circle" id="headerSignInIcon" style="font-size:13px; color:#93C5FD;"></i>
+              <span class="hub-avatar-mini d-none" id="headerUserInitials">AD</span>
+              <span class="hub-user-label" id="headerUserLabel">Sign In</span>
+            <% } %>
+          </button>
         </div>
       </div>
     </header>
@@ -42,20 +51,7 @@
           <!-- Upload View (shown when no manifest is active) -->
           <div id="preloadUploadSection">
             
-            <!-- Persistent Session Resume Banner -->
-            <div id="preloadResumeBanner" class="alert alert-info align-items-center justify-content-between flex-wrap gap-2 mb-3 d-none">
-              <div class="d-flex align-items-center gap-2">
-                <i class="bi bi-clock-history fs-5"></i>
-                <div class="small">
-                  <strong>Active Session:</strong>
-                  <span id="preloadResumeDetails">0 of 0 scanned</span>
-                </div>
-              </div>
-              <div class="d-flex gap-2">
-                <button class="btn btn-sm primary py-1 px-2" style="font-size:12px;" onclick="resumePreloadSession()">Resume</button>
-                <button class="btn btn-sm ghost py-1 px-2" style="font-size:12px; color:var(--accent-ink);" onclick="confirmResetPreload(true)">Discard</button>
-              </div>
-            </div>
+            <!-- Zero-Prompt Auto-Restore Active via IndexedDB + MongoDB -->
 
             <!-- Persistent Outage Intake Resume Banner -->
             <div id="outageResumeBanner" class="alert alert-warning align-items-center justify-content-between flex-wrap gap-2 mb-3 d-none" style="border-left: 4px solid #f59e0b; background:#fffbeb;">
@@ -91,9 +87,11 @@
                 <div class="manifest-head mb-3">
                   <div>
                     <div class="manifest-title">Preload Manifest Upload</div>
-                    <div class="manifest-sub">Upload manifest to start sorting and package numbering</div>
+                    <div class="manifest-sub">Auto-saves every scan to Vault &amp; Cloud</div>
                   </div>
-                  <div class="chip">STANDBY</div>
+                  <button type="button" class="btn ghost btn-sm py-1 px-2.5 fw-bold" style="font-size:11.5px;" onclick="openRouteToolSheet('sessionHistory')">
+                    <i class="bi bi-clock-history me-1 text-primary"></i>Session History
+                  </button>
                 </div>
 
                 <!-- Native Label Dropzone -->
@@ -299,8 +297,8 @@
           <!-- Active Manifest Dashboard (Minimalist & Intentional Field-Ops Console) -->
           <div id="preloadActiveSection" style="display:none;">
 
-            <!-- Hidden input for Refresh / Late-Wave Manifest Upload -->
-            <input type="file" id="refreshManifestFileInput" accept=".csv,.tsv,.txt,.xls,.xlsx,.zip" style="display:none;" onchange="handleRefreshManifestFile(this.files[0]); this.value='';">
+            <!-- Hidden file input for Non-Destructive Live Manifest Full-Sync Merge -->
+            <input type="file" id="syncMergeFileInput" accept=".csv,.tsv,.txt,.xls,.xlsx,.zip" style="display:none;" onchange="handleSyncMergeFile(this.files[0]); this.value='';">
 
             <!-- 1. MINIMALIST SINGLE-ROW ROUTE CONTEXT BAR -->
             <div class="preload-status-strip d-flex align-items-center justify-content-between" id="preloadStatusStrip">
@@ -354,16 +352,41 @@
                     </button>
                   </li>
                   <li><hr class="dropdown-divider my-1"></li>
+                  <li class="px-3 py-1">
+                    <span class="text-uppercase fw-bold text-muted" style="font-size:10px; letter-spacing:0.05em;">Sync &amp; Session Vault</span>
+                  </li>
                   <li>
-                    <button class="dropdown-item py-2 d-flex align-items-center gap-2" type="button" onclick="triggerRefreshManifestUpload()">
-                      <i class="bi bi-arrow-repeat text-success"></i>
-                      <span class="fw-semibold" style="font-size:12.5px;">Upload Refreshed Manifest (Wave Diff)</span>
+                    <button class="dropdown-item route-tool-item" type="button" onclick="triggerSyncMergeUpload()">
+                      <span class="rt-icon bg-info-subtle text-info-emphasis"><i class="bi bi-arrow-repeat"></i></span>
+                      <span class="rt-text">
+                        <strong>Update / Sync Manifest</strong>
+                        <small>Merge updated file without losing scans</small>
+                      </span>
+                    </button>
+                  </li>
+                  <li id="rtUndoLastMergeItem" class="d-none">
+                    <button class="dropdown-item py-2 d-flex align-items-center gap-2 text-danger fw-bold" type="button" onclick="undoLastManifestMerge()">
+                      <i class="bi bi-arrow-counterclockwise"></i>
+                      <span style="font-size:12.5px;">Undo Last Merge (Restore Checkpoint)</span>
+                    </button>
+                  </li>
+                  <li>
+                    <button class="dropdown-item py-2 d-flex align-items-center gap-2" type="button" onclick="openRouteToolSheet('sessionHistory')">
+                      <i class="bi bi-archive text-primary"></i>
+                      <span class="fw-semibold" style="font-size:12.5px;">Session History Vault</span>
                     </button>
                   </li>
                   <li>
                     <button class="dropdown-item py-2 d-flex align-items-center gap-2" type="button" onclick="openRouteToolSheet('routeSummary')">
                       <i class="bi bi-bar-chart-line text-secondary"></i>
                       <span class="fw-semibold" style="font-size:12.5px;">Route Stats &amp; Live Scan Log</span>
+                    </button>
+                  </li>
+                  <li><hr class="dropdown-divider my-1"></li>
+                  <li>
+                    <button class="dropdown-item py-2 d-flex align-items-center gap-2" type="button" onclick="startNewManifestWithAutoArchive()">
+                      <i class="bi bi-file-earmark-plus text-warning-emphasis"></i>
+                      <span class="fw-semibold" style="font-size:12.5px;">Start New Manifest <small class="text-muted fw-normal">(Archives current)</small></span>
                     </button>
                   </li>
                 </ul>
@@ -569,8 +592,8 @@
 
             <!-- 5. CLEAN 3-BUTTON BOTTOM ACTION BAR -->
             <div class="preload-bottom-actionbar">
-              <button type="button" class="btn ghost preload-bar-btn" onclick="confirmResetPreload(false)">
-                New Manifest
+              <button type="button" class="btn ghost preload-bar-btn fw-semibold" onclick="openRouteToolSheet('sessionHistory')" title="Open Rolling Session History Vault">
+                <i class="bi bi-clock-history me-1 text-secondary"></i>History
               </button>
               <button type="button" class="btn ghost preload-bar-btn fw-bold" onclick="openPreExportAudit('bulk_display')">
                 <i class="bi bi-upc-scan me-1 text-primary"></i>Bulk Display
@@ -1718,6 +1741,230 @@
               <i class="bi bi-file-earmark-pdf me-1"></i>Download PDF Sheet
             </button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SHEET 6: 4-BUCKET LIVE MANIFEST DELTA MERGE PREVIEW -->
+    <div class="offcanvas offcanvas-bottom route-bottom-sheet" tabindex="-1" id="mergePreviewSheet" aria-labelledby="mergePreviewSheetLabel">
+      <div class="sheet-drag-handle"></div>
+      <div class="offcanvas-header sheet-header">
+        <button type="button" class="sheet-back-btn" data-bs-dismiss="offcanvas">
+          <i class="bi bi-x-lg"></i> Cancel
+        </button>
+        <span class="sheet-title" id="mergePreviewSheetLabel">Manifest Sync Preview</span>
+        <span class="badge bg-primary-subtle text-primary border border-primary-subtle" style="font-size:10.5px;">4-Bucket Diff</span>
+      </div>
+      <div class="offcanvas-body sheet-body">
+        <div class="small text-muted mb-2.5 d-flex align-items-center justify-content-between">
+          <span>Incoming file: <strong class="text-dark" id="mergePreviewFilename">updated.csv</strong></span>
+          <span class="mono fw-bold text-dark" id="mergePreviewTotalBadge">0 stops</span>
+        </div>
+
+        <!-- CRITICAL SAFETY ALERT: PULL OFF VAN (Removed items that were ALREADY SCANNED) -->
+        <div id="mergePullOffVanAlert" class="merge-pulloff-alert mb-3" style="display:none;">
+          <div class="d-flex align-items-center gap-2 mb-1.5">
+            <i class="bi bi-exclamation-octagon-fill text-danger fs-5"></i>
+            <div>
+              <div class="fw-bold text-danger" style="font-size:13px;">
+                PULL OFF VAN (<span id="mergePullOffCount">0</span> Was Scanned!)
+              </div>
+              <div class="small text-dark" style="font-size:11px;">
+                These packages were already scanned onto your load, but were <strong>dropped</strong> from the new manifest:
+              </div>
+            </div>
+          </div>
+          <div id="mergePullOffList" class="merge-bucket-scroll danger"></div>
+        </div>
+
+        <!-- 4 Expandable Merge Buckets -->
+        <div class="d-flex flex-column gap-2">
+          <!-- Bucket 1: Retained Scanned -->
+          <div class="merge-bucket-card retained">
+            <button type="button" class="merge-bucket-toggle" data-bs-toggle="collapse" data-bs-target="#mergeListRetainedWrap" aria-expanded="false">
+              <div class="d-flex align-items-center gap-2">
+                <span class="merge-pill retained" id="mergeCountRetained">0</span>
+                <div class="text-start">
+                  <div class="fw-bold text-dark" style="font-size:12.5px;">Retained Scanned</div>
+                  <div class="text-muted" style="font-size:10.5px;" id="mergeRetainedSub">Scans &amp; timestamps preserved intact</div>
+                </div>
+              </div>
+              <i class="bi bi-chevron-down text-muted small"></i>
+            </button>
+            <div class="collapse" id="mergeListRetainedWrap">
+              <div class="merge-bucket-scroll mt-2" id="mergeListRetained"></div>
+            </div>
+          </div>
+
+          <!-- Bucket 2: Newly Added -->
+          <div class="merge-bucket-card added">
+            <button type="button" class="merge-bucket-toggle" data-bs-toggle="collapse" data-bs-target="#mergeListAddedWrap" aria-expanded="true">
+              <div class="d-flex align-items-center gap-2">
+                <span class="merge-pill added" id="mergeCountAdded">+0</span>
+                <div class="text-start">
+                  <div class="fw-bold text-dark" style="font-size:12.5px;">Newly Added Stops</div>
+                  <div class="text-muted" style="font-size:10.5px;">Added as Pending &amp; badged New</div>
+                </div>
+              </div>
+              <i class="bi bi-chevron-down text-muted small"></i>
+            </button>
+            <div class="collapse show" id="mergeListAddedWrap">
+              <div class="merge-bucket-scroll mt-2" id="mergeListAdded"></div>
+            </div>
+          </div>
+
+          <!-- Bucket 3: Removed / Dropped -->
+          <div class="merge-bucket-card removed">
+            <button type="button" class="merge-bucket-toggle" data-bs-toggle="collapse" data-bs-target="#mergeListRemovedWrap" aria-expanded="false">
+              <div class="d-flex align-items-center gap-2">
+                <span class="merge-pill removed" id="mergeCountRemoved">-0</span>
+                <div class="text-start">
+                  <div class="fw-bold text-dark" style="font-size:12.5px;">Removed / Dropped</div>
+                  <div class="text-muted" style="font-size:10.5px;">No longer in updated manifest</div>
+                </div>
+              </div>
+              <i class="bi bi-chevron-down text-muted small"></i>
+            </button>
+            <div class="collapse" id="mergeListRemovedWrap">
+              <div class="merge-bucket-scroll mt-2" id="mergeListRemoved"></div>
+            </div>
+          </div>
+
+          <!-- Bucket 4: Sequence / Status Shifts -->
+          <div class="merge-bucket-card shifted">
+            <button type="button" class="merge-bucket-toggle" data-bs-toggle="collapse" data-bs-target="#mergeListShiftedWrap" aria-expanded="false">
+              <div class="d-flex align-items-center gap-2">
+                <span class="merge-pill shifted" id="mergeCountShifted">0</span>
+                <div class="text-start">
+                  <div class="fw-bold text-dark" style="font-size:12.5px;">Sequence / Status Shifts</div>
+                  <div class="text-muted" style="font-size:10.5px;">Seq # or Last Event updated cleanly</div>
+                </div>
+              </div>
+              <i class="bi bi-chevron-down text-muted small"></i>
+            </button>
+            <div class="collapse" id="mergeListShiftedWrap">
+              <div class="merge-bucket-scroll mt-2" id="mergeListShifted"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="sheet-footer">
+        <div class="small text-muted mb-2 text-center" style="font-size:11px;">
+          <i class="bi bi-shield-lock me-1 text-success"></i>Pre-merge checkpoint auto-saved (Undo available in Route Tools)
+        </div>
+        <button type="button" class="btn primary w-100 py-2.5 fw-bold" id="commitMergePrimaryBtn" onclick="commitManifestMerge()">
+          Apply Full-Sync Merge
+        </button>
+      </div>
+    </div>
+
+    <!-- SHEET 7: ROLLING SESSION HISTORY VAULT (3 / 7 / 10 Day Retention) -->
+    <div class="offcanvas offcanvas-bottom route-bottom-sheet" tabindex="-1" id="sessionHistorySheet" aria-labelledby="sessionHistorySheetLabel">
+      <div class="sheet-drag-handle"></div>
+      <div class="offcanvas-header sheet-header">
+        <button type="button" class="sheet-back-btn" data-bs-dismiss="offcanvas">
+          <i class="bi bi-arrow-left"></i> Back
+        </button>
+        <span class="sheet-title" id="sessionHistorySheetLabel">Session History Vault</span>
+        <span class="badge bg-light text-muted border mono" id="historyVaultCountBadge" style="font-size:10.5px;">0 saved</span>
+      </div>
+      <div class="offcanvas-body sheet-body">
+        <!-- Rolling Retention Window Selector -->
+        <div class="d-flex align-items-center justify-content-between p-2 px-2.5 rounded-3 bg-light border mb-3 flex-wrap gap-2">
+          <div>
+            <div class="fw-bold text-dark" style="font-size:12px;">Auto-Archive Retention Buffer</div>
+            <div class="text-muted" style="font-size:10.5px;">Snapshots auto-expire after window</div>
+          </div>
+          <div class="scan-mode-mini-pill" id="retentionDaysToggleGroup">
+            <button type="button" class="active" data-days="3" onclick="setRetentionDaysPreference(3)">3 Days</button>
+            <button type="button" data-days="7" onclick="setRetentionDaysPreference(7)">7 Days</button>
+            <button type="button" data-days="10" onclick="setRetentionDaysPreference(10)">10 Days</button>
+          </div>
+        </div>
+
+        <div id="sessionHistoryListContainer" class="d-flex flex-column gap-2">
+          <div class="text-center py-4 text-muted small">No archived route snapshots yet.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SHEET 8: ACED DIVISION ACCOUNT, CLOUD PREFERENCES & APPS HUB -->
+    <div class="offcanvas offcanvas-bottom route-bottom-sheet" tabindex="-1" id="acedAccountSheet" aria-labelledby="acedAccountSheetLabel">
+      <div class="sheet-drag-handle"></div>
+      <div class="offcanvas-header sheet-header">
+        <button type="button" class="sheet-back-btn" data-bs-dismiss="offcanvas">
+          <i class="bi bi-arrow-left"></i> Back
+        </button>
+        <span class="sheet-title" id="acedAccountSheetLabel">ACED Account &amp; Hub</span>
+        <a href="<%= typeof hubUrl !== 'undefined' ? hubUrl : 'https://aceddivision.com' %>" class="btn btn-sm btn-outline-primary py-0.5 px-2 fw-bold" style="font-size:11px;">
+          <i class="bi bi-grid-3x3-gap-fill me-1"></i>ACED Hub
+        </a>
+      </div>
+      <div class="offcanvas-body sheet-body">
+        <!-- Sync Status Banner -->
+        <div class="p-2.5 rounded-3 border bg-light mb-3 d-flex align-items-center justify-content-between gap-2">
+          <div class="d-flex align-items-center gap-2">
+            <span class="sync-dot" id="sheetSyncStatusDot" style="width:9px; height:9px;"></span>
+            <div>
+              <div class="fw-bold text-dark" style="font-size:12.5px;" id="sheetSyncStatusTitle">IndexedDB Local Vault Active</div>
+              <div class="text-muted" style="font-size:11px;" id="sheetSyncStatusSub">Instant zero-loss local persistence</div>
+            </div>
+          </div>
+          <button type="button" class="btn ghost btn-sm py-1 px-2.5 fw-semibold" style="font-size:11.5px;" onclick="forceManualCloudSync()">
+            <i class="bi bi-cloud-arrow-up me-1"></i>Sync Now
+          </button>
+        </div>
+
+        <!-- Signed-In Profile Card -->
+        <div id="acedSignedInPanel" class="p-3 rounded-3 border mb-3 bg-white" style="display:none;">
+          <div class="d-flex align-items-center justify-content-between gap-2">
+            <div class="d-flex align-items-center gap-2.5">
+              <div class="avatar" id="sheetUserAvatar" style="width:38px; height:38px; font-size:13px;">AD</div>
+              <div>
+                <div class="fw-bold text-dark" id="sheetUserName" style="font-size:14px;">Operator</div>
+                <div class="text-muted small" id="sheetUserEmail" style="font-size:11.5px;">SSO Connected</div>
+              </div>
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-danger py-1 px-2.5 fw-semibold" style="font-size:11.5px;" onclick="logoutAcedAccount()">
+              Sign Out
+            </button>
+          </div>
+        </div>
+
+        <!-- Non-Blocking Sign-In Card (Shown when signed out) -->
+        <div id="acedSignedOutPanel" class="p-3 rounded-3 border mb-3 bg-white">
+          <div class="fw-bold text-dark mb-1" style="font-size:13px;">
+            <i class="bi bi-shield-check text-primary me-1"></i>Sign In to Sync Across Devices
+          </div>
+          <div class="text-muted mb-2.5" style="font-size:11.5px;">
+            Scanning always works offline. Sign in with your ACED Operator ID to sync routes, history, and preferences to MongoDB Atlas (local guest scans auto-migrate on sign-in).
+          </div>
+          <div id="ssoPortalBtnWrap" class="mb-2" style="display:none;">
+            <a id="ssoPortalRedirectLink" href="#" class="btn primary w-100 py-2 fw-bold mb-2">
+              <i class="bi bi-box-arrow-in-right me-1"></i>Continue with ACED Division SSO
+            </a>
+          </div>
+          <div class="row g-1.5 mb-2">
+            <div class="col-5">
+              <input type="text" id="operatorSignInName" class="form-control form-control-sm" placeholder="Name (e.g. Avis)">
+            </div>
+            <div class="col-7">
+              <input type="email" id="operatorSignInEmail" class="form-control form-control-sm" placeholder="Email / Operator ID">
+            </div>
+          </div>
+          <button type="button" class="btn primary btn-sm w-100 py-2 fw-bold" onclick="submitOperatorSignIn()">
+            Link Operator Account &amp; Migrate Local Session
+          </button>
+        </div>
+
+        <!-- ACED Ecosystem & Quick Tools Switcher -->
+        <div class="d-grid gap-2" style="grid-template-columns: 1fr 1fr;">
+          <a href="<%= typeof hubUrl !== 'undefined' ? hubUrl : 'https://aceddivision.com' %>" class="btn ghost btn-sm py-2 fw-semibold text-decoration-none">
+            <i class="bi bi-box-arrow-up-right me-1 text-primary"></i>ACED Apps Hub
+          </a>
+          <button type="button" class="btn ghost btn-sm py-2 fw-semibold" onclick="closeBottomSheet('acedAccountSheet'); $('#moreToolsModal').modal('show');">
+            <i class="bi bi-tools me-1 text-secondary"></i>More Barcode Tools
+          </button>
         </div>
       </div>
     </div>
