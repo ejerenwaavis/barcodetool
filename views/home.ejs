@@ -569,10 +569,13 @@
                   </div>
                 </div>
 
-                <!-- 4 Filter Pill Tabs: All, New (Delta), Pending, Scanned -->
+                <!-- 5 Filter Pill Tabs: All, Local, New (Delta), Pending, Scanned -->
                 <div class="manifest-pill-tabs mb-2.5" id="preloadFilterStatusGroup">
                   <button type="button" class="m-pill-tab active" data-status="all" onclick="setPreloadStatusFilter('all')">
                     All (<span id="filterCountAll">0</span>)
+                  </button>
+                  <button type="button" class="m-pill-tab local-tab" data-status="local" onclick="setPreloadStatusFilter('local')" title="Show only packages scanned locally on this device">
+                    Local (<span id="filterCountLocal">0</span>)
                   </button>
                   <button type="button" class="m-pill-tab delta-tab" data-status="delta" onclick="setPreloadStatusFilter('delta')">
                     New (<span id="filterCountDelta">0</span>)
@@ -605,6 +608,11 @@
                 <ul class="dropdown-menu dropdown-menu-end shadow-lg border preload-export-menu" id="preloadExportDropdownMenu" aria-labelledby="preloadExportMenuBtn">
                   <li class="px-3 py-1">
                     <span class="text-uppercase fw-bold text-muted" style="font-size:10px; letter-spacing:0.05em;">Audited Sequence Outputs</span>
+                  </li>
+                  <li>
+                    <button class="dropdown-item py-2 fw-semibold" type="button" onclick="openPreExportAudit('bulk_task')">
+                      <i class="bi bi-card-checklist me-2 text-warning-emphasis"></i>Send to Box Scanner (Bulk Task)
+                    </button>
                   </li>
                   <li>
                     <button class="dropdown-item py-2 fw-semibold" type="button" onclick="openPreExportAudit('circuit')">
@@ -1553,6 +1561,25 @@
         <span class="badge bg-light text-dark border" id="auditTargetBadge" style="font-size:10.5px;">Audit</span>
       </div>
       <div class="offcanvas-body sheet-body">
+        <!-- Source Provenance Filter Pills (Local App Scans vs External Carrier Manifest) -->
+        <div class="sheet-section mb-2.5">
+          <label class="sheet-label mb-1">Scan Source Filter</label>
+          <div class="audit-source-pills" id="auditSourcePillGroup">
+            <button type="button" class="audit-source-pill active" data-source="local_only" id="auditSourceLocalOnly" onclick="setAuditSourceMode('local_only')">
+              Local Scans Only
+            </button>
+            <button type="button" class="audit-source-pill" data-source="local_unsynced" id="auditSourceLocalUnsynced" onclick="setAuditSourceMode('local_unsynced')">
+              Local &amp; Unsynced
+            </button>
+            <button type="button" class="audit-source-pill" data-source="all_scanned" id="auditSourceAllScanned" onclick="setAuditSourceMode('all_scanned')">
+              All Scanned
+            </button>
+          </div>
+          <div class="small text-muted mt-1" id="auditSourceHintText" style="font-size:10.5px;">
+            Only packages scanned directly on this device (excludes other drivers' manifest scans).
+          </div>
+        </div>
+
         <!-- Scope & Delta Quick Toggle -->
         <div class="d-flex align-items-center justify-content-between p-2 px-2.5 rounded-3 bg-light border mb-2.5">
           <div class="small fw-semibold text-dark text-truncate me-2" id="auditScopeDescription">Active Route Selection</div>
@@ -1756,9 +1783,13 @@
         <span class="badge bg-primary-subtle text-primary border border-primary-subtle" style="font-size:10.5px;">4-Bucket Diff</span>
       </div>
       <div class="offcanvas-body sheet-body">
-        <div class="small text-muted mb-2.5 d-flex align-items-center justify-content-between">
+        <div class="small text-muted mb-2 d-flex align-items-center justify-content-between">
           <span>Incoming file: <strong class="text-dark" id="mergePreviewFilename">updated.csv</strong></span>
           <span class="mono fw-bold text-dark" id="mergePreviewTotalBadge">0 stops</span>
+        </div>
+        <div class="d-flex align-items-center gap-2 mb-2.5 flex-wrap">
+          <span class="pkg-badge local-scan" id="mergeLocalScansBadge">Local App Scans: 0</span>
+          <span class="pkg-badge manifest-scanned" id="mergeCarrierScansBadge">Carrier Manifest Scans: 0</span>
         </div>
 
         <!-- CRITICAL SAFETY ALERT: PULL OFF VAN (Removed items that were ALREADY SCANNED) -->

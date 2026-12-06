@@ -2966,3 +2966,69 @@ body {
   background: #10B981;
   border-radius: 999px;
 }
+
+
+/* ==========================================================================
+   Scan Provenance Badges & Audit Source Pills (Local vs Carrier Manifest)
+   ========================================================================== */
+
+.m-pill-tab.local-tab {
+  background: #ECFDF5;
+  border-color: #6EE7B7;
+  color: #047857;
+}
+
+.m-pill-tab.local-tab.active {
+  background: #047857;
+  border-color: #047857;
+  color: #FFFFFF;
+}
+
+.pkg-badge.local-scan {
+  background: #DCFCE7;
+  color: #15803D;
+  border: 1px solid #86EFAC;
+}
+
+.pkg-badge.manifest-scanned {
+  background: #F1F5F9;
+  color: #475569;
+  border: 1px solid #CBD5E1;
+}
+
+.pkg-badge.manifest-loaded {
+  background: #EFF6FF;
+  color: #1E40AF;
+  border: 1px solid #BFDBFE;
+}
+
+.audit-source-pills {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  background: #F1F5F9;
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid #E2E8F0;
+}
+
+.audit-source-pill {
+  background: transparent;
+  border: none;
+  border-radius: 9px;
+  padding: 7px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+  cursor: pointer;
+  transition: all .15s ease;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.audit-source-pill.active {
+  background: #0A1420;
+  color: #FFFFFF;
+  box-shadow: 0 2px 6px rgba(10, 20, 32, 0.18);
+}

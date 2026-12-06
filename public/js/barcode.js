@@ -1059,10 +1059,75 @@ function classifyLastEvent(rawEvent) {
   return 'scanned';
 }
 
+function isPkgLocallyScanned(pkg) {
+  if (!pkg) return false;
+  if (pkg.localScanned === true) return true;
+  if (pkg.localScanned === false) return false;
+  return pkg.status === 'prescanned';
+}
+
+function getPkgCarrierStatus(pkg) {
+  if (!pkg) return '';
+  if (pkg.carrierStatus !== undefined && pkg.carrierStatus !== null) {
+    return String(pkg.carrierStatus).trim();
+  }
+  return String(pkg.rawLastEvent || '').trim();
+}
+
+function getPkgCarrierClass(pkg) {
+  return classifyLastEvent(getPkgCarrierStatus(pkg));
+}
+
+function isPkgCarrierScannedOrLoaded(pkg) {
+  return getPkgCarrierClass(pkg) !== 'blank';
+}
+
+function normalizePkgProvenance(pkg) {
+  if (!pkg) return pkg;
+  if (pkg.localScanned === undefined) {
+    pkg.localScanned = pkg.status === 'prescanned';
+  } else {
+    pkg.localScanned = Boolean(pkg.localScanned);
+  }
+  if (pkg.localScanned) {
+    if (!pkg.localScannedAt) {
+      pkg.localScannedAt = pkg.scannedAt ? new Date(pkg.scannedAt).toISOString() : new Date().toISOString();
+    }
+    if (!pkg.scannedAt) {
+      const parsedMs = Date.parse(pkg.localScannedAt);
+      pkg.scannedAt = isNaN(parsedMs) ? Date.now() : parsedMs;
+    }
+    pkg.status = 'prescanned';
+  } else {
+    pkg.localScannedAt = '';
+    pkg.scannedAt = null;
+    pkg.status = 'pending';
+  }
+
+  if (pkg.carrierStatus === undefined || pkg.carrierStatus === null) {
+    pkg.carrierStatus = String(pkg.rawLastEvent || '').trim();
+  } else {
+    pkg.carrierStatus = String(pkg.carrierStatus).trim();
+  }
+  if (pkg.rawLastEvent === undefined || pkg.rawLastEvent === null) {
+    pkg.rawLastEvent = pkg.carrierStatus;
+  }
+
+  if (pkg.carrierEventTime === undefined || pkg.carrierEventTime === null) {
+    pkg.carrierEventTime = String(pkg.rawLastEventTime || '').trim();
+  } else {
+    pkg.carrierEventTime = String(pkg.carrierEventTime).trim();
+  }
+  if (pkg.rawLastEventTime === undefined || pkg.rawLastEventTime === null) {
+    pkg.rawLastEventTime = pkg.carrierEventTime;
+  }
+  return pkg;
+}
+
 function getEffectivePkgStatus(pkg) {
   if (!pkg) return 'blank';
-  if (pkg.status === 'prescanned') return 'scanned';
-  return classifyLastEvent(pkg.rawLastEvent);
+  if (isPkgLocallyScanned(pkg)) return 'scanned';
+  return getPkgCarrierClass(pkg);
 }
 
 function getEffectivePkgTimeInfo(pkg) {
@@ -1557,6 +1622,7 @@ function hydrateSessionObject(parsed) {
 
   preloadSession.packages.forEach((p, idx) => {
     if (p.origIndex === undefined) p.origIndex = idx;
+    normalizePkgProvenance(p);
     if (!p.fullAddress || !p.cardAddress) {
       const addrObj = parseStructuredAddress(p.primaryAddr || p.address, p.unit, p.city, p.state, p.zip);
       p.addressLine1 = addrObj.addressLine1;
@@ -2290,8 +2356,11 @@ function processRawManifestRows(rows, filename, fileFormat, customDriverName, cu
   const priorLocalScans = {};
   if (isRefreshWave && preloadSession && Array.isArray(preloadSession.packages)) {
     preloadSession.packages.forEach(p => {
-      if (p.barcode && p.status === 'prescanned') {
-        priorLocalScans[p.barcode] = p.scannedAt || Date.now();
+      if (p.barcode && isPkgLocallyScanned(p)) {
+        priorLocalScans[p.barcode] = {
+          scannedAt: p.scannedAt || Date.now(),
+          localScannedAt: p.localScannedAt || new Date(p.scannedAt || Date.now()).toISOString()
+        };
       }
     });
   }
@@ -2481,7 +2550,7 @@ function processRawManifestRows(rows, filename, fileFormat, customDriverName, cu
 
       const addrInfo = parseStructuredAddress(primaryAddr, unit, city, state, zip);
       const timeInfo = parseManifestTimestamp(rawLastEventTime);
-      const preservedScanTs = priorLocalScans[cleanBarcode] || null;
+      const preservedLocal = priorLocalScans[cleanBarcode] || null;
 
       newPackages.push({
         id: 'pkg_' + (startIdOffset + idx + 1),
@@ -2495,6 +2564,8 @@ function processRawManifestRows(rows, filename, fileFormat, customDriverName, cu
         zip: addrInfo.postalCode,
         city: addrInfo.city,
         state: addrInfo.state,
+        carrierStatus: rawLastEvent,
+        carrierEventTime: rawLastEventTime,
         rawLastEvent: rawLastEvent,
         rawLastEventTime: rawLastEventTime,
         eventTimestampMs: timeInfo.timestampMs,
@@ -2511,8 +2582,10 @@ function processRawManifestRows(rows, filename, fileFormat, customDriverName, cu
         fullLabel: routeObj.fullLabel,
         routeShortCode: routeObj.shortCode,
         routeColor: routeObj.color,
-        status: preservedScanTs ? 'prescanned' : 'pending',
-        scannedAt: preservedScanTs,
+        localScanned: Boolean(preservedLocal),
+        localScannedAt: preservedLocal ? preservedLocal.localScannedAt : '',
+        status: preservedLocal ? 'prescanned' : 'pending',
+        scannedAt: preservedLocal ? preservedLocal.scannedAt : null,
         origIndex: startIdOffset + idx
       });
     }
@@ -3514,6 +3587,8 @@ function parseRowsToNormalizedCandidatePackages(rows, filename) {
       zip: addrInfo.postalCode,
       city: addrInfo.city,
       state: addrInfo.state,
+      carrierStatus: rawLastEvent,
+      carrierEventTime: rawLastEventTime,
       rawLastEvent,
       rawLastEventTime,
       eventTimestampMs: timeInfo.timestampMs,
@@ -3530,6 +3605,8 @@ function parseRowsToNormalizedCandidatePackages(rows, filename) {
       fullLabel: defaultRoute.fullLabel,
       routeShortCode: defaultRoute.shortCode,
       routeColor: defaultRoute.color,
+      localScanned: false,
+      localScannedAt: '',
       status: 'pending',
       scannedAt: null,
       origIndex: idx
@@ -3558,15 +3635,18 @@ function computeManifestMergePlan(existingPackages, incomingPackages, filename) 
   const shifted = [];
   const mergedPackages = [];
 
-  // Process incoming rows in order (preserving existing scans, timestamps, driver splits, and custom sequences!)
+  // Process incoming rows in order — strictly separating Local BarcodeTool Scans from Carrier Manifest Scans!
   incomingPackages.forEach((inc, idx) => {
     const prev = existingByBc.get(inc.barcode);
     if (prev) {
       const cloned = Object.assign({}, prev);
+      normalizePkgProvenance(cloned);
+
       const oldSeq = String(prev.seq || '?').trim();
       const newSeq = String(inc.seq || '?').trim();
-      const oldEvent = String(prev.rawLastEvent || '').trim();
-      const newEvent = String(inc.rawLastEvent || '').trim();
+      const oldEvent = getPkgCarrierStatus(prev);
+      const newEvent = String(inc.carrierStatus !== undefined ? inc.carrierStatus : (inc.rawLastEvent || '')).trim();
+      const newEventTime = String(inc.carrierEventTime !== undefined ? inc.carrierEventTime : (inc.rawLastEventTime || '')).trim();
 
       let seqChanged = false;
       let eventChanged = false;
@@ -3579,13 +3659,16 @@ function computeManifestMergePlan(existingPackages, incomingPackages, filename) 
         }
       }
 
+      // Strictly update carrierStatus & carrierEventTime from incoming file; NEVER overwrite localScanned!
       if (newEvent !== oldEvent && (newEvent || oldEvent)) {
         eventChanged = true;
-        cloned.rawLastEvent = inc.rawLastEvent;
       }
+      cloned.carrierStatus = newEvent;
+      cloned.rawLastEvent = newEvent;
 
-      if (inc.rawLastEventTime) {
-        cloned.rawLastEventTime = inc.rawLastEventTime;
+      if (newEventTime) {
+        cloned.carrierEventTime = newEventTime;
+        cloned.rawLastEventTime = newEventTime;
         cloned.eventTimestampMs = inc.eventTimestampMs;
         cloned.formattedEventTime = inc.formattedEventTime;
         cloned.eventMinutesOfDay = inc.eventMinutesOfDay;
@@ -3608,7 +3691,7 @@ function computeManifestMergePlan(existingPackages, incomingPackages, filename) 
       mergedPackages.push(cloned);
       retainedAll.push(cloned);
 
-      if (prev.status === 'prescanned') {
+      if (isPkgLocallyScanned(cloned)) {
         retainedScanned.push(cloned);
       }
 
@@ -3618,13 +3701,22 @@ function computeManifestMergePlan(existingPackages, incomingPackages, filename) 
           oldSeq,
           newSeq: cloned.seq,
           oldEvent: oldEvent || 'Blank',
-          newEvent: cloned.rawLastEvent || 'Blank',
+          newEvent: cloned.carrierStatus || 'Blank',
           seqChanged,
           eventChanged
         });
       }
     } else {
+      const incomingCarrierEvent = String(inc.carrierStatus !== undefined ? inc.carrierStatus : (inc.rawLastEvent || '')).trim();
+      const incomingCarrierTime = String(inc.carrierEventTime !== undefined ? inc.carrierEventTime : (inc.rawLastEventTime || '')).trim();
+      // Newly added stops from carrier file NEVER set localScanned = true!
       const addedPkg = Object.assign({}, inc, {
+        carrierStatus: incomingCarrierEvent,
+        carrierEventTime: incomingCarrierTime,
+        rawLastEvent: incomingCarrierEvent,
+        rawLastEventTime: incomingCarrierTime,
+        localScanned: false,
+        localScannedAt: '',
         status: 'pending',
         scannedAt: null,
         isMergedNew: true,
@@ -3635,16 +3727,19 @@ function computeManifestMergePlan(existingPackages, incomingPackages, filename) 
     }
   });
 
-  // Identify Removed / Dropped stops (and flag any that were ALREADY SCANNED!)
+  // Identify Removed / Dropped stops (and flag any that were ALREADY LOCALLY SCANNED!)
   existingPackages.forEach(prev => {
     const bc = String(prev.barcode || '').trim().toUpperCase();
     if (!incomingByBc.has(bc)) {
       removedAll.push(prev);
-      if (prev.status === 'prescanned') {
+      if (isPkgLocallyScanned(prev)) {
         pullOffVan.push(prev);
       }
     }
   });
+
+  const localAppScansCount = mergedPackages.filter(p => isPkgLocallyScanned(p)).length;
+  const carrierManifestScansCount = mergedPackages.filter(p => isPkgCarrierScannedOrLoaded(p)).length;
 
   return {
     filename: filename || 'updated_manifest.csv',
@@ -3654,7 +3749,9 @@ function computeManifestMergePlan(existingPackages, incomingPackages, filename) 
     newlyAdded,
     removedAll,
     pullOffVan,
-    shifted
+    shifted,
+    localAppScansCount,
+    carrierManifestScansCount
   };
 }
 
@@ -3669,6 +3766,8 @@ function openManifestMergePreview(incomingRows, filename) {
 
   $('#mergePreviewFilename').text(pendingMergePlan.filename);
   $('#mergePreviewTotalBadge').text(`${pendingMergePlan.mergedPackages.length} stops`);
+  $('#mergeLocalScansBadge').text(`Local App Scans: ${pendingMergePlan.localAppScansCount}`);
+  $('#mergeCarrierScansBadge').text(`Carrier Manifest Scans: ${pendingMergePlan.carrierManifestScansCount}`);
 
   // Render Red PULL OFF VAN alert if any removed package was already scanned!
   if (pendingMergePlan.pullOffVan.length > 0) {
@@ -4034,6 +4133,7 @@ function updatePreloadMetrics() {
 
   const routeFiltered = getRouteFilteredPackages();
   const total = routeFiltered.length;
+  const localScannedCount = routeFiltered.filter(p => isPkgLocallyScanned(p)).length;
   const scannedOrLoaded = routeFiltered.filter(p => getEffectivePkgStatus(p) !== 'blank').length;
   const pending = total - scannedOrLoaded;
   const percent = total > 0 ? Math.round((scannedOrLoaded / total) * 100) : 0;
@@ -4098,6 +4198,7 @@ function updatePreloadMetrics() {
 
   // 3. Update Pill Counts & Summary Sheet Stats
   $('#filterCountAll').text(total);
+  $('#filterCountLocal').text(localScannedCount);
   $('#filterCountDelta').text(deltaCount);
   $('#filterCountPending').text(pending);
   $('#filterCountScanned').text(scannedOrLoaded);
@@ -4197,6 +4298,7 @@ function renderPreloadTable() {
     const effStatus = getEffectivePkgStatus(pkg);
     const isNew = isPkgDeltaNew(pkg, ledger, hasManifestOverlap, hasTimeCutoff);
 
+    if (preloadStatusFilter === 'local' && !isPkgLocallyScanned(pkg)) return false;
     if (preloadStatusFilter === 'delta' && !isNew) return false;
     if (preloadStatusFilter === 'pending' && effStatus !== 'blank') return false;
     if (preloadStatusFilter === 'prescanned' && effStatus === 'blank') return false;
@@ -4240,16 +4342,22 @@ function renderPreloadTable() {
     const isNew = isPkgDeltaNew(pkg, ledger, hasManifestOverlap, hasTimeCutoff);
     const timeInfo = getEffectivePkgTimeInfo(pkg);
 
+    const isLocalScanned = isPkgLocallyScanned(pkg);
+    const carrierClass = getPkgCarrierClass(pkg);
+
     let cardStateClass = '';
     let statusBadgeHtml = '';
-    if (effStatus === 'scanned') {
+    if (isLocalScanned) {
       cardStateClass = 'is-scanned';
-      statusBadgeHtml = '<span class="pkg-badge scanned">Scanned</span>';
-    } else if (effStatus === 'loaded') {
+      statusBadgeHtml = '<span class="pkg-badge local-scan">Local Scan</span>';
+    } else if (carrierClass === 'scanned') {
+      cardStateClass = 'is-scanned';
+      statusBadgeHtml = '<span class="pkg-badge manifest-scanned">Manifest: Scanned</span>';
+    } else if (carrierClass === 'loaded') {
       cardStateClass = 'is-loaded';
-      statusBadgeHtml = '<span class="pkg-badge loaded">Loaded</span>';
+      statusBadgeHtml = '<span class="pkg-badge manifest-loaded">Manifest: Loaded</span>';
     } else {
-      statusBadgeHtml = pkg.rawLastEvent !== undefined && preloadSession.packages.some(p => p.rawLastEvent)
+      statusBadgeHtml = preloadSession.packages.some(p => getPkgCarrierStatus(p))
         ? '<span class="pkg-badge blank">Blank</span>'
         : '<span class="pkg-badge blank">Pending</span>';
     }
@@ -4260,7 +4368,6 @@ function renderPreloadTable() {
     const driverName = pkg.driverName || 'Driver 1';
     const addrLine = pkg.cardAddress || pkg.address;
     const timeDisplay = timeInfo.displayTime ? `<span class="pkg-card-time">• ${escapeHtml(timeInfo.displayTime)}</span>` : '';
-    const isLocalScanned = pkg.status === 'prescanned';
     const toggleClass = isLocalScanned ? 'pkg-quick-toggle is-undo' : 'pkg-quick-toggle';
     const toggleLabel = isLocalScanned ? '<i class="bi bi-arrow-counterclockwise"></i> Undo' : '<i class="bi bi-check2"></i>';
     const toggleTitle = isLocalScanned ? 'Revert scan back to Pending' : 'Mark scanned';
@@ -4327,6 +4434,8 @@ function undoLastPreloadScan() {
   if (rec.wasAdHoc) {
     preloadSession.packages.splice(idx, 1);
   } else {
+    pkg.localScanned = false;
+    pkg.localScannedAt = '';
     pkg.status = 'pending';
     pkg.scannedAt = null;
     if (rec.prevSeq !== undefined && rec.prevSeq !== null) {
@@ -4461,6 +4570,10 @@ function handlePreloadBarcodeScan(rawCode, source = 'camera') {
       fullLabel: defaultRoute.fullLabel,
       routeShortCode: defaultRoute.shortCode,
       routeColor: defaultRoute.color,
+      carrierStatus: '',
+      carrierEventTime: '',
+      localScanned: false,
+      localScannedAt: '',
       status: 'pending',
       scannedAt: null,
       origIndex: preloadSession.packages.length
@@ -4471,7 +4584,7 @@ function handlePreloadBarcodeScan(rawCode, source = 'camera') {
   }
 
   if (pkg) {
-    const isAlreadyScanned = pkg.status === 'prescanned';
+    const isAlreadyScanned = isPkgLocallyScanned(pkg);
 
     if (!isAlreadyScanned && preloadScanMode === 'assign' && (!pkg.seq || pkg.seq === '0' || pkg.seq === '?')) {
       if (!preloadSession.nextAssignSeq) preloadSession.nextAssignSeq = 1;
@@ -4503,6 +4616,8 @@ function handlePreloadBarcodeScan(rawCode, source = 'camera') {
       $('#preloadUndoLastBtn').removeClass('d-none');
       showToast(`Already scanned: ${displaySeq} (${pkg.driverName || 'Driver'})`, 'warn');
     } else {
+      pkg.localScanned = true;
+      pkg.localScannedAt = new Date(now).toISOString();
       pkg.status = 'prescanned';
       pkg.scannedAt = now;
 
@@ -4565,7 +4680,9 @@ function togglePreloadManualPackageStatus(pkgId, refreshAudit = false) {
   const pkg = preloadSession.packages.find(p => p.id === pkgId);
   if (!pkg) return;
 
-  if (pkg.status === 'prescanned') {
+  if (isPkgLocallyScanned(pkg)) {
+    pkg.localScanned = false;
+    pkg.localScannedAt = '';
     pkg.status = 'pending';
     pkg.scannedAt = null;
     if (lastUndoRecord && lastUndoRecord.pkgId === pkg.id) {
@@ -4578,8 +4695,11 @@ function togglePreloadManualPackageStatus(pkgId, refreshAudit = false) {
     }
     showToast(`Reverted #${pkg.seq} back to Pending`, '');
   } else {
+    const nowTs = Date.now();
+    pkg.localScanned = true;
+    pkg.localScannedAt = new Date(nowTs).toISOString();
     pkg.status = 'prescanned';
-    pkg.scannedAt = Date.now();
+    pkg.scannedAt = nowTs;
     lastUndoRecord = { pkgId: pkg.id, wasAdHoc: false, prevSeq: pkg.seq, prevNextAssignSeq: preloadSession.nextAssignSeq || 1 };
     $('#preloadUndoLastBtn').removeClass('d-none');
     $('#preloadLastSeq').text('#' + pkg.seq);
@@ -4710,13 +4830,16 @@ async function loopPreloadCamera() {
 /* -------------------------------------------------- Pre-Export Status Audit ("Safety Gate" Drawer) -------------------------------------------------- */
 
 const AUDIT_TARGET_LABELS = {
-  bulk_display: { badge: 'Bulk Display', btn: 'Open Bulk Barcode Display' },
-  circuit:      { badge: 'Circuit CSV',  btn: 'Download Circuit CSV' },
-  copy_barcodes:{ badge: 'Clipboard',    btn: 'Copy Sequence Barcodes' },
-  roadwarrior:  { badge: 'RoadWarrior',  btn: 'Download RoadWarrior CSV' },
-  pdf:          { badge: 'PDF Sheet',    btn: 'Download Printable PDF' },
-  xlsx:         { badge: 'Excel Backup', btn: 'Download XLSX Backup' }
+  bulk_display:  { badge: 'Bulk Display', btn: 'Open Bulk Barcode Display' },
+  bulk_task:     { badge: 'Box Scanner',  btn: 'Send to Box Scanner (Bulk Task)' },
+  circuit:       { badge: 'Circuit CSV',  btn: 'Download Circuit CSV' },
+  copy_barcodes: { badge: 'Clipboard',    btn: 'Copy Sequence Barcodes' },
+  roadwarrior:   { badge: 'RoadWarrior',  btn: 'Download RoadWarrior CSV' },
+  pdf:           { badge: 'PDF Sheet',    btn: 'Download Printable PDF' },
+  xlsx:          { badge: 'Excel Backup', btn: 'Download XLSX Backup' }
 };
+
+let currentAuditSourceMode = 'local_only'; // 'local_only' | 'local_unsynced' | 'all_scanned'
 
 function openPreExportAudit(targetType = 'bulk_display', forceDeltaOnly = false) {
   if (!preloadSession || !preloadSession.packages || !preloadSession.packages.length) {
@@ -4728,13 +4851,33 @@ function openPreExportAudit(targetType = 'bulk_display', forceDeltaOnly = false)
   const meta = AUDIT_TARGET_LABELS[targetType] || AUDIT_TARGET_LABELS.bulk_display;
   $('#auditTargetBadge').text(meta.badge);
 
-  // Default inclusion: Scanned + Loaded (excludes Blank / Unscanned so nothing silently leaks!)
+  // Default to Local Scans Only for Bulk Display / Box Scanner / Clipboard / PDF;
+  // Default to All Scanned (Local + Manifest) for Circuit / RoadWarrior / XLSX route exports
+  const defaultSource = (targetType === 'circuit' || targetType === 'roadwarrior' || targetType === 'xlsx')
+    ? 'all_scanned'
+    : 'local_only';
+  setAuditSourceMode(defaultSource, true);
   setAuditStatusPreset('scanned_loaded', true);
 
   $('#auditOnlyDeltaCheck').prop('checked', Boolean(forceDeltaOnly || preloadStatusFilter === 'delta'));
 
   refreshPreExportAuditUI();
   openBottomSheet('statusAuditSheet');
+}
+
+function setAuditSourceMode(mode, skipRefresh = false) {
+  currentAuditSourceMode = ['local_only', 'local_unsynced', 'all_scanned'].includes(mode) ? mode : 'local_only';
+  $('#auditSourcePillGroup .audit-source-pill').removeClass('active');
+  $((`#auditSourcePillGroup .audit-source-pill[data-source="${currentAuditSourceMode}"]`)).addClass('active');
+
+  const hints = {
+    local_only: 'Only packages scanned directly on this device (excludes other drivers\' manifest scans).',
+    local_unsynced: 'Only local device scans that are still blank/unscanned in the latest carrier manifest.',
+    all_scanned: 'Includes both Local Scans and external Carrier Manifest Scanned/Loaded stops.'
+  };
+  $('#auditSourceHintText').text(hints[currentAuditSourceMode] || hints.local_only);
+
+  if (!skipRefresh) refreshPreExportAuditUI();
 }
 
 function getAuditCandidatePool() {
@@ -4780,6 +4923,16 @@ function onAuditManualCheckChange() {
 
 function getAuditedFinalSortedPackages() {
   const pool = getAuditCandidatePool();
+
+  if (currentAuditSourceMode === 'local_only') {
+    return sortPackagesBySequenceNumeric(pool.filter(p => isPkgLocallyScanned(p)));
+  }
+
+  if (currentAuditSourceMode === 'local_unsynced') {
+    return sortPackagesBySequenceNumeric(pool.filter(p => isPkgLocallyScanned(p) && !isPkgCarrierScannedOrLoaded(p)));
+  }
+
+  // 'all_scanned': combines Local Scans + Carrier Manifest status checkboxes
   const incS = $('#auditIncScanned').is(':checked');
   const incL = $('#auditIncLoaded').is(':checked');
   const incB = $('#auditIncBlank').is(':checked');
@@ -4874,6 +5027,8 @@ function executeAuditedOutput() {
 
   if (currentAuditTarget === 'bulk_display') {
     openBulkBarcodeViewerWithPackages(pkgs);
+  } else if (currentAuditTarget === 'bulk_task') {
+    sendAuditedPackagesToBulkTask(pkgs);
   } else if (currentAuditTarget === 'copy_barcodes') {
     const text = pkgs.map(p => p.barcode).join('\n');
     recordBarcodesInSessionLedger(pkgs);
@@ -5112,8 +5267,24 @@ function exportUniversalManifest(exportType) {
   openPreExportAudit(exportType || 'circuit');
 }
 
+function sendAuditedPackagesToBulkTask(pkgs) {
+  const sorted = sortPackagesBySequenceNumeric(pkgs || []);
+  if (!sorted.length) {
+    showToast('No packages selected for Box Scanner', 'warn');
+    return;
+  }
+  recordBarcodesInSessionLedger(sorted);
+  const batchLines = sorted.map(p => `${p.barcode}, Seq #${p.seq} | ${p.fullAddress || p.address}`);
+  $('#barcodesBatchText').val(batchLines.join('\n'));
+  switchToTab('bulk-task-tab');
+  setTimeout(() => {
+    processBatch();
+    showToast(`Loaded ${sorted.length} sequence-ordered barcode(s) into Box Scanner!`, 'ok');
+  }, 180);
+}
+
 function sendPreloadToBulkTask() {
-  openPreExportAudit('bulk_display');
+  openPreExportAudit('bulk_task');
 }
 
 function downloadExportFile(dataRows, filename, ext) {
@@ -6727,7 +6898,14 @@ function activateOutageAsLiveManifest() {
       primaryAddr: p.address || '',
       unit: p.unit || '',
       zip: p.zip || '',
-      status: 'pending',
+      carrierStatus: '',
+      carrierEventTime: '',
+      rawLastEvent: '',
+      rawLastEventTime: '',
+      localScanned: true,
+      localScannedAt: new Date(p.timestamp || Date.now()).toISOString(),
+      status: 'prescanned',
+      scannedAt: p.timestamp || Date.now(),
       courier: p.courier || detectCourier(p.barcode),
       driverName: 'Driver 1',
       routeId: 'route_1',
