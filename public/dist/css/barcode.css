@@ -3032,3 +3032,115 @@ body {
   color: #FFFFFF;
   box-shadow: 0 2px 6px rgba(10, 20, 32, 0.18);
 }
+
+.audit-source-pills-4 {
+  grid-template-columns: repeat(2, 1fr);
+}
+@media (min-width: 520px) {
+  .audit-source-pills-4 {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+.zone-chip-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 6px 2px 8px;
+  margin-bottom: 4px;
+  scrollbar-width: none;
+}
+.zone-chip-strip::-webkit-scrollbar {
+  display: none;
+}
+.zone-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #F8FAFC;
+  color: #475569;
+  border: 1px solid #E2E8F0;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+.zone-filter-chip .zone-driver-tag {
+  font-weight: 600;
+  opacity: 0.78;
+  font-size: 10px;
+}
+.zone-filter-chip.active {
+  background: #0F172A;
+  color: #FFFFFF;
+  border-color: #0F172A;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18);
+}
+.zone-filter-chip.active[data-zone-color] {
+  border-color: transparent;
+}
+.pkg-badge.slot-same {
+  background: #EEF2FF;
+  color: #4338CA;
+  border: 1px solid #C7D2FE;
+}
+.pkg-badge.slot-order {
+  background: #ECFEFF;
+  color: #0E7490;
+  border: 1px solid #A5F3FC;
+}
+.pkg-badge.slot-needs-zone {
+  background: #FEF3C7;
+  color: #B45309;
+  border: 1px solid #FDE68A;
+}
+.pkg-zone-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  background: #F1F5F9;
+  color: #334155;
+  border: 1px solid #E2E8F0;
+}
+.pkg-assign-zone-btn {
+  background: #FFFFFF;
+  border: 1px dashed #CBD5E1;
+  color: #475569;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.pkg-assign-zone-btn:hover {
+  border-color: #FF6B00;
+  color: #FF6B00;
+}
+.zone-card {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 10px;
+}
+.zone-street-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #0F172A;
+}

@@ -101,6 +101,7 @@ const barcodeUserPrefsSchema = new mongoose.Schema({
   voiceEnabled: { type: Boolean, default: false },
   hapticEnabled: { type: Boolean, default: true },
   defaultSortOrder: { type: String, default: "seq" },
+  zoneConfig: { type: Object, default: null },
   updatedAt: { type: Date, default: Date.now }
 });
 const BarcodeUserPrefs = mongoose.model("BarcodeUserPrefs", barcodeUserPrefsSchema);
@@ -587,6 +588,9 @@ barcodeApi.put("/preferences", async function (req, res) {
       defaultSortOrder: sortOrder,
       updatedAt: new Date()
     };
+    if (body.zoneConfig && typeof body.zoneConfig === "object") {
+      update.zoneConfig = body.zoneConfig;
+    }
 
     const prefs = await BarcodeUserPrefs.findOneAndUpdate(
       { userId: effectiveUserId },

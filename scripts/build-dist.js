@@ -8,6 +8,7 @@ const distDir = path.join(publicDir, "dist");
 const copies = [
   { from: path.join(publicDir, "css", "barcode.css"), to: path.join(distDir, "css", "barcode.css") },
   { from: path.join(publicDir, "css", "login.css"), to: path.join(distDir, "css", "login.css") },
+  { from: path.join(publicDir, "js", "streetNormalizer.js"), to: path.join(distDir, "js", "streetNormalizer.js") },
   { from: path.join(publicDir, "js", "barcode.js"), to: path.join(distDir, "js", "barcode.js") },
   { from: path.join(publicDir, "manifest.json"), to: path.join(distDir, "manifest.json") },
   { from: path.join(publicDir, "sw.js"), to: path.join(distDir, "sw.js") },

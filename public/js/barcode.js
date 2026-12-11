@@ -140,67 +140,111 @@ function initConsoleNavigation() {
   $('#syncStateText').text('Synced ' + timeNow);
 }
 
+function getGenerateLabelMeta(text) {
+  const streetClient = ($("#generateStreetClientLabel").val() || '').trim();
+  const stopLbl = ($("#generateStopLabelHidden").val() || '').trim();
+  const clientHidden = ($("#generateClientNameHidden").val() || '').trim();
+  const brand = ($("#barcodeBrand").val() || '').trim();
+  return {
+    streetClient,
+    stopLbl,
+    clientHidden,
+    brand,
+    topLine: streetClient ? streetClient.toUpperCase() : (brand && brand !== '-- Server Error --' ? brand : '')
+  };
+}
+
+function compositeBarcodeLabelCanvas(canvasId, text, meta) {
+  const targetCanvas = document.getElementById(canvasId);
+  if (!targetCanvas || typeof JsBarcode === 'undefined') return;
+
+  const tempCanvas = document.createElement('canvas');
+  JsBarcode(tempCanvas, text, {
+    format: 'CODE128',
+    font: 'Arial',
+    width: text.length > 18 ? 1.5 : 1.9,
+    marginTop: 14,
+    marginBottom: 10,
+    marginLeft: 24,
+    marginRight: 24,
+    background: '#FFFFFF',
+    lineColor: '#000000',
+    height: 96,
+    displayValue: true,
+    fontSize: 15
+  });
+
+  const padX = 20;
+  const topBannerH = meta.topLine ? (meta.stopLbl ? 52 : 34) : 14;
+  const bottomPad = 12;
+  const finalW = Math.max(tempCanvas.width + padX * 2, 300);
+  const finalH = topBannerH + tempCanvas.height + bottomPad;
+
+  targetCanvas.width = finalW;
+  targetCanvas.height = finalH;
+
+  const ctx = targetCanvas.getContext('2d');
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, finalW, finalH);
+
+  if (meta.topLine) {
+    ctx.fillStyle = '#0F172A';
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 15px Arial';
+    ctx.fillText(meta.topLine.slice(0, 40), finalW / 2, 24);
+    if (meta.stopLbl) {
+      ctx.fillStyle = '#475569';
+      ctx.font = 'bold 12px Arial';
+      ctx.fillText(meta.stopLbl.slice(0, 44), finalW / 2, 42);
+    }
+  }
+
+  const drawX = Math.round((finalW - tempCanvas.width) / 2);
+  ctx.drawImage(tempCanvas, drawX, topBannerH);
+}
+
+function buildGeneratePngFilename(text, streetClient) {
+  const cleanBarcode = String(text || 'BARCODE').trim().replace(/[^A-Za-z0-9_-]+/g, '');
+  const cleanLabel = String(streetClient || '').trim().replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 42);
+  if (cleanLabel) {
+    return cleanLabel + '_' + cleanBarcode + '.png';
+  }
+  const d = new Date();
+  const ymd = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  return 'Barcode_' + cleanBarcode + '_' + ymd + '.png';
+}
+
 function render(){
   const field = $("#barcodeNumber");
-  const text = (field.val()).toUpperCase().trim();
-  
-  if(text){
+  const text = (field.val() || '').toUpperCase().trim();
+
+  if (text) {
     $("#printArea").show();
     $("#printButton").removeClass("disabled");
-    
-    if(text.length > 6){
-      if(text.length > 10){
-        $("#trackPackageBtn").removeClass("disabled")
-      }else{
-        $("#trackPackageBtn").addClass("disabled")
-      }
-      findBrand(text).then((brand) => {
-       if(brand != "-- Server Error --"){
-            JsBarcode("#barcode", text, {
-              width:(text.length > 14)? 2 : 2.4,
-              font: "Arial",
-              marginTop: 45,
-              marginBottom: 15,
-              marginLeft: 20,
-              marginRight: 20,
-              background: "#FFFFFF",
-              lineColor: "#000000",
-              height:120,
-              displayValue: true
-            });
 
-            $("#barcodeBrand").val(brand);
-            drawCanvasLabel("#barcode", brand, -100, 36, "16px Arial");
-            
-        }else{
-          JsBarcode("#barcode", text, {
-              width:(text.length > 14)? 2 : 2.4,
-              font: "Arial",
-              marginTop: 35,
-              marginBottom: 15,
-              marginLeft: 20,
-              marginRight: 20,
-              background: "#FFFFFF",
-              lineColor: "#000000",
-              height:120,
-              displayValue: true
-          });
-        }
-      })
+    if (text.length > 10) {
+      $("#trackPackageBtn").removeClass("disabled");
+    } else {
+      $("#trackPackageBtn").addClass("disabled");
     }
 
-  }else{
+    const meta = getGenerateLabelMeta(text);
+    compositeBarcodeLabelCanvas('barcode', text, meta);
+
+    if (text.length > 6 && !meta.streetClient) {
+      findBrand(text).then((brand) => {
+        if (brand && brand !== "-- Server Error --") {
+          $("#barcodeBrand").val(brand);
+          const refreshedMeta = getGenerateLabelMeta(text);
+          compositeBarcodeLabelCanvas('barcode', text, refreshedMeta);
+        }
+      }).catch(() => {});
+    }
+  } else {
     $("#printArea").hide();
     $("#printButton").addClass("disabled");
-    JsBarcode("#barcode", " ", {
-      width: 1.4,
-      background: "#FFFFFF",
-      lineColor: "#000000",
-      height:25,
-      displayValue: false
-    });
+    $("#trackPackageBtn").addClass("disabled");
   }
-    
 }
 
 async function processBatch(){
@@ -429,37 +473,18 @@ function showToast(message, kind){
 
 function renderModal(){
   const field = $("#barcodeNumber");
-  const text = (field.val()).toUpperCase().trim();
-  const brand = $("#barcodeBrand").val();
-  
-  if(text){
+  const text = (field.val() || '').toUpperCase().trim();
+  if (text) {
     $("#printButton").removeClass("disabled");
-    JsBarcode("#barcodeModal", text, {
-      font: "Arial",
-      width:(text.length > 18)? 1.4 : 1.7,
-      marginTop: 45,
-      marginBottom: 15,
-      marginLeft: 20,
-      marginRight: 20,
-      background: "#FFFFFF",
-      lineColor: "#000000",
-      height: 100,
-      displayValue: true
-    });
-    // if(text.length > 6){
-      $("#barcodeBrand").val(brand);
-      drawCanvasLabel("#barcodeModal", brand, -100, 42, "14px Arial");
-      
-  }else{
+    compositeBarcodeLabelCanvas('barcodeModal', text, getGenerateLabelMeta(text));
+  } else {
     $("#printButton").addClass("disabled");
     JsBarcode("#barcodeModal", " ", {
       lineColor: "#000",
-      // width:4,
-      height:45,
+      height: 45,
       displayValue: false
     });
   }
-    
 }
 
 function transferDescription(evt){
@@ -473,38 +498,33 @@ function clearNameField() {
 }
 
 function updateExportModal() {
-  const text = $("#barcodeNumber").val().toUpperCase().trim();
-  const filename = $("#barcodeName").val().trim();
-  
+  const text = ($("#barcodeNumber").val() || '').toUpperCase().trim();
+  const customName = ($("#barcodeName").val() || '').trim();
+  const streetClient = ($("#generateStreetClientLabel").val() || '').trim();
+  const effectiveCaption = customName || streetClient;
+
   if (text) {
-    JsBarcode("#barcodeDuplicate", text, {
-      font: "Arial",
-      width: (text.length > 18) ? 1.4 : 1.7,
-      marginTop: 40,
-      height: 100,
-      displayValue: true
-    });
-    
+    const meta = getGenerateLabelMeta(text);
+    if (effectiveCaption) meta.topLine = effectiveCaption.toUpperCase();
+    compositeBarcodeLabelCanvas('barcodeDuplicate', text, meta);
+
     const canvas = document.getElementById("barcodeDuplicate");
     if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    
-    if (filename) {
-      ctx.font = "bold 16px Arial";
-      ctx.textAlign = "center";
-      ctx.fillStyle = "black";
-      ctx.fillText(filename.toUpperCase(), canvas.width / 2, 24);
-    }
-    
     const dt = canvas.toDataURL('image/png');
+    const dlName = customName
+      ? (customName.replace(/[^A-Za-z0-9_-]+/g, '_') + '.png')
+      : buildGeneratePngFilename(text, streetClient);
     $("#downloadButton").attr("href", dt);
-    $("#downloadButton").attr("download", (filename || text) + ".png");
+    $("#downloadButton").attr("download", dlName);
   }
 }
 
-// Bind to filename input changes
 $(document).ready(function() {
   $("#barcodeName").on("input", updateExportModal);
+  $("#generateStreetClientLabel").on("input", function() {
+    render();
+    updateExportModal();
+  });
 });
 
 function search(evt) {
@@ -763,6 +783,18 @@ let learnedCarrierProfile = { label: 'Auto', type: 'generic', minLen: 8, maxLen:
 let preloadZipFilter = 'all';
 let preloadZipLocks = new Set();
 let preloadDriverFilter = 'all';
+let preloadActiveZoneIds = new Set(); // empty = All Zones
+
+const DEFAULT_ZONE_CONFIG = {
+  outlierGapThreshold: 15,
+  zones: [
+    { id: 'zone_a', name: 'Zone A', color: '#2563EB', driverName: '', streets: [] },
+    { id: 'zone_b', name: 'Zone B', color: '#7C3AED', driverName: '', streets: [] },
+    { id: 'zone_c', name: 'Zone C', color: '#059669', driverName: '', streets: [] }
+  ]
+};
+let preloadZoneConfig = JSON.parse(JSON.stringify(DEFAULT_ZONE_CONFIG));
+let pendingAssignZonePkgId = null;
 
 // Intentional Workflow Filter States (Late-Wave Delta & Sequence Sub-Batching)
 let preloadDeltaFilter = {
@@ -1227,11 +1259,24 @@ function parseSeqNumeric(seqVal) {
 function sortPackagesBySequenceNumeric(pkgs) {
   if (!Array.isArray(pkgs)) return [];
   return [...pkgs].sort((a, b) => {
-    const numA = parseSeqNumeric(a.seq);
-    const numB = parseSeqNumeric(b.seq);
-    if (numA !== numB) return numA - numB;
+    const keyA = (a && a.effectiveOrderKey !== undefined && Number.isFinite(a.effectiveOrderKey))
+      ? a.effectiveOrderKey
+      : parseSeqNumeric(a && a.seq);
+    const keyB = (b && b.effectiveOrderKey !== undefined && Number.isFinite(b.effectiveOrderKey))
+      ? b.effectiveOrderKey
+      : parseSeqNumeric(b && b.seq);
+    if (keyA !== keyB) return keyA - keyB;
     return (a.origIndex ?? 0) - (b.origIndex ?? 0);
   });
+}
+
+function applySpatialSlottingToSession() {
+  if (!preloadSession || !Array.isArray(preloadSession.packages) || !preloadSession.packages.length) return;
+  if (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.computeSpatialSlotting) {
+    StreetNormalizer.computeSpatialSlotting(preloadSession.packages, preloadZoneConfig, {
+      outlierGapThreshold: (preloadZoneConfig && preloadZoneConfig.outlierGapThreshold) || 15
+    });
+  }
 }
 
 /* -------------------------------------------------- Storage Persistence & Initialization -------------------------------------------------- */
@@ -1617,6 +1662,7 @@ function hydrateSessionObject(parsed) {
   if (flt.carrierMode) preloadCarrierMode = normalizeCarrierModeValue(flt.carrierMode);
   if (flt.driverFilter) preloadDriverFilter = flt.driverFilter;
   if (Array.isArray(flt.zipLocks)) preloadZipLocks = new Set(flt.zipLocks);
+  if (Array.isArray(flt.activeZoneIds)) preloadActiveZoneIds = new Set(flt.activeZoneIds);
   if (flt.deltaFilter) preloadDeltaFilter = Object.assign({ afterTime: '', unexportedOnly: false }, flt.deltaFilter);
   if (flt.seqFilter) preloadSeqFilter = Object.assign({ rangesText: '', excludeText: '', adHocIncludeIds: [] }, flt.seqFilter);
 
@@ -1646,6 +1692,7 @@ function hydrateSessionObject(parsed) {
       courier: parsed.courier || 'General'
     }];
   }
+  applySpatialSlottingToSession();
   return true;
 }
 
@@ -1661,6 +1708,7 @@ function savePreloadSession(skipCloudDebounce = false) {
       preloadSession.carrierMode = preloadCarrierMode;
       preloadSession.driverFilter = preloadDriverFilter;
       preloadSession.zipLocks = Array.from(preloadZipLocks);
+      preloadSession.activeZoneIds = Array.from(preloadActiveZoneIds);
       preloadSession.deltaFilter = preloadDeltaFilter;
       preloadSession.seqFilter = preloadSeqFilter;
 
@@ -1793,6 +1841,10 @@ function applyUserPrefsObject(prefs, applySortToActive = false) {
     preloadListSortMode = prefs.defaultSortOrder;
     updateSortToggleUI();
   }
+  if (prefs.zoneConfig && Array.isArray(prefs.zoneConfig.zones) && prefs.zoneConfig.zones.length) {
+    preloadZoneConfig = JSON.parse(JSON.stringify(prefs.zoneConfig));
+    applySpatialSlottingToSession();
+  }
   updateRetentionToggleUI();
 }
 
@@ -1804,6 +1856,7 @@ async function persistUserPrefs() {
     voiceEnabled: preloadVoiceEnabled,
     hapticEnabled: preloadVibrateEnabled,
     defaultSortOrder: preloadListSortMode,
+    zoneConfig: preloadZoneConfig,
     updatedAt: Date.now()
   };
 
@@ -2641,6 +2694,7 @@ function processRawManifestRows(rows, filename, fileFormat, customDriverName, cu
     idbSetKV('pre_merge_checkpoint', null);
     $('#rtUndoLastMergeItem').addClass('d-none');
   }
+  applySpatialSlottingToSession();
   savePreloadSession();
   renderPreloadSessionUI();
   if (!appendMode) {
@@ -3059,6 +3113,10 @@ function getRouteFilteredPackages() {
     if (preloadZipLocks.size > 0 && !preloadZipLocks.has((pkg.zip || '').trim())) {
       return false;
     }
+    if (preloadActiveZoneIds.size > 0) {
+      const zId = pkg.assignedZoneId || 'unassigned';
+      if (!preloadActiveZoneIds.has(zId)) return false;
+    }
     if (seqActive && !matchesSequenceSpec(pkg, preloadSeqFilter.rangesText, preloadSeqFilter.excludeText, adHocSet)) {
       return false;
     }
@@ -3100,6 +3158,11 @@ function openRouteToolSheet(toolName) {
   if (toolName === 'accountHub') {
     updateSyncStatusPillUI();
     openBottomSheet('acedAccountSheet');
+    return;
+  }
+  if (toolName === 'routeZones') {
+    renderRouteZonesSheet();
+    openBottomSheet('routeZonesSheet');
     return;
   }
   if (!preloadSession || !preloadSession.packages) return;
@@ -3873,6 +3936,7 @@ async function commitManifestMerge() {
   pendingMergePlan = null;
   closeBottomSheet('mergePreviewSheet');
 
+  applySpatialSlottingToSession();
   savePreloadSession();
   renderPreloadSessionUI();
 
@@ -4065,6 +4129,7 @@ function renderPreloadSessionUI() {
   if (!lastUndoRecord) $('#preloadUndoLastBtn').addClass('d-none');
   populatePreloadDriverDropdown();
   setPreloadScanMode(preloadScanMode || 'verify', true);
+  renderZoneFilterChips();
   updatePreloadMetrics();
   renderPreloadTable();
 }
@@ -4166,7 +4231,8 @@ function updatePreloadMetrics() {
   const seqAct = isSeqSplitActive();
   const waveAct = isLateWaveFilterActive();
   const drvZipAct = isDriversZipFilterActive();
-  const anyToolActive = seqAct || waveAct || drvZipAct;
+  const zoneAct = preloadActiveZoneIds.size > 0;
+  const anyToolActive = seqAct || waveAct || drvZipAct || zoneAct;
 
   $('#rtDotSeqBuilder').toggleClass('d-none', !seqAct);
   $('#rtDotLateWave').toggleClass('d-none', !waveAct);
@@ -4363,6 +4429,22 @@ function renderPreloadTable() {
     }
 
     const newBadgeHtml = isNew ? '<span class="pkg-badge new-tag">New</span>' : '';
+    let slotBadgeHtml = '';
+    if (pkg.slotBadge) {
+      const slotCls = pkg.slotType === 'same_street' ? 'slot-same' : (pkg.slotType === 'zone_order' ? 'slot-order' : 'slot-needs-zone');
+      slotBadgeHtml = '<span class="pkg-badge ' + slotCls + '">' + escapeHtml(pkg.slotBadge) + '</span>';
+    }
+    let zonePillHtml = '';
+    if (pkg.assignedZoneId) {
+      const zObj = (preloadZoneConfig.zones || []).find(z => z.id === pkg.assignedZoneId);
+      if (zObj) {
+        const drvTxt = zObj.driverName ? ' · ' + zObj.driverName : '';
+        zonePillHtml = '<span class="pkg-zone-pill" style="border-color:' + zObj.color + '44;color:' + zObj.color + ';">' + escapeHtml(zObj.name + drvTxt) + '</span>';
+      }
+    }
+    const assignStreetBtnHtml = pkg.normalizedStreet
+      ? '<button type="button" class="pkg-assign-zone-btn" onclick="openAssignStreetToZoneModal(\'' + pkg.id + '\')" title="Assign street to a Zone">' + (pkg.assignedZoneId && pkg.assignedZoneId !== 'unassigned' ? 'Zone' : '+ Zone') + '</button>'
+      : '';
     const seqDisplay = (pkg.seq === '?' || pkg.seq === '') ? '#--' : `#${pkg.seq}`;
     const shortCode = pkg.routeShortCode || pkg.shortCode || 'D-R1';
     const driverName = pkg.driverName || 'Driver 1';
@@ -4385,6 +4467,8 @@ function renderPreloadTable() {
           <div class="pkg-card-line1">
             <div class="pkg-card-addr">${escapeHtml(addrLine)}</div>
             <div class="pkg-status-badges">
+              ${zonePillHtml}
+              ${slotBadgeHtml}
               ${newBadgeHtml}
               ${statusBadgeHtml}
             </div>
@@ -4394,6 +4478,7 @@ function renderPreloadTable() {
               <i class="bi bi-geo-alt text-muted" style="font-size:11px;"></i>
               <span class="pkg-card-barcode">${escapeHtml(pkg.barcode)}</span>
               ${timeDisplay}
+              ${assignStreetBtnHtml}
             </div>
             <button type="button" class="${toggleClass}" onclick="togglePreloadManualPackageStatus('${pkg.id}')" title="${toggleTitle}">
               ${toggleLabel}
@@ -4851,9 +4936,11 @@ function openPreExportAudit(targetType = 'bulk_display', forceDeltaOnly = false)
   const meta = AUDIT_TARGET_LABELS[targetType] || AUDIT_TARGET_LABELS.bulk_display;
   $('#auditTargetBadge').text(meta.badge);
 
-  // Default to Local Scans Only for Bulk Display / Box Scanner / Clipboard / PDF;
-  // Default to All Scanned (Local + Manifest) for Circuit / RoadWarrior / XLSX route exports
-  const defaultSource = (targetType === 'circuit' || targetType === 'roadwarrior' || targetType === 'xlsx')
+  // Smart Context Default:
+  // If specific Zone(s) are selected, default to All Scanned (Local OR Carrier) so partner gets every possessed box in their zone.
+  // If All Zones in Bulk Display/Clipboard/PDF, default to Local Scans Only for syncing into primary phone.
+  const hasZoneSelection = preloadActiveZoneIds.size > 0;
+  const defaultSource = (hasZoneSelection || targetType === 'circuit' || targetType === 'roadwarrior' || targetType === 'xlsx')
     ? 'all_scanned'
     : 'local_only';
   setAuditSourceMode(defaultSource, true);
@@ -4866,14 +4953,15 @@ function openPreExportAudit(targetType = 'bulk_display', forceDeltaOnly = false)
 }
 
 function setAuditSourceMode(mode, skipRefresh = false) {
-  currentAuditSourceMode = ['local_only', 'local_unsynced', 'all_scanned'].includes(mode) ? mode : 'local_only';
+  currentAuditSourceMode = ['local_only', 'local_unsynced', 'all_scanned', 'all_items'].includes(mode) ? mode : 'local_only';
   $('#auditSourcePillGroup .audit-source-pill').removeClass('active');
   $((`#auditSourcePillGroup .audit-source-pill[data-source="${currentAuditSourceMode}"]`)).addClass('active');
 
   const hints = {
     local_only: 'Only packages scanned directly on this device (excludes other drivers\' manifest scans).',
     local_unsynced: 'Only local device scans that are still blank/unscanned in the latest carrier manifest.',
-    all_scanned: 'Includes both Local Scans and external Carrier Manifest Scanned/Loaded stops.'
+    all_scanned: 'Includes both Local Scans and external Carrier Manifest Scanned/Loaded stops (skips unscanned).',
+    all_items: 'Includes every stop in the selected Zone(s)/filter regardless of scan status.'
   };
   $('#auditSourceHintText').text(hints[currentAuditSourceMode] || hints.local_only);
 
@@ -4930,6 +5018,10 @@ function getAuditedFinalSortedPackages() {
 
   if (currentAuditSourceMode === 'local_unsynced') {
     return sortPackagesBySequenceNumeric(pool.filter(p => isPkgLocallyScanned(p) && !isPkgCarrierScannedOrLoaded(p)));
+  }
+
+  if (currentAuditSourceMode === 'all_items') {
+    return sortPackagesBySequenceNumeric(pool);
   }
 
   // 'all_scanned': combines Local Scans + Carrier Manifest status checkboxes
@@ -5178,12 +5270,34 @@ function exportAuditedPdfFromViewer() {
 }
 
 // Output B: Circuit-Ready CSV with period-delimited Address decomposition & exact requested headers
+function buildRouteManifestFilename(targetApp) {
+  const now = new Date();
+  const ymd = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+  const hhmm = String(now.getHours()).padStart(2, '0') + String(now.getMinutes()).padStart(2, '0');
+
+  let slug = 'AllZones';
+  if (preloadActiveZoneIds.size > 0) {
+    const selectedZones = Array.from(preloadActiveZoneIds).map(id => {
+      if (id === 'unassigned') return { name: 'Unassigned', driverName: '' };
+      return (preloadZoneConfig.zones || []).find(z => z.id === id) || { name: id, driverName: '' };
+    });
+    const drivers = [...new Set(selectedZones.map(z => (z.driverName || '').trim()).filter(Boolean))];
+    const zoneNames = selectedZones.map(z => z.name.replace(/[^A-Za-z0-9]+/g, ''));
+    const drvPart = drivers.length ? drivers.map(d => d.replace(/[^A-Za-z0-9]+/g, '')).join('-') + '_' : '';
+    slug = drvPart + zoneNames.join('-');
+  } else if (preloadDriverFilter !== 'all' && preloadSession && preloadSession.routes) {
+    const r = preloadSession.routes.find(rt => rt.id === preloadDriverFilter);
+    if (r && r.driverName) {
+      slug = r.driverName.replace(/[^A-Za-z0-9]+/g, '') + '_AllZones';
+    }
+  }
+  return targetApp + '_' + slug + '_' + ymd + '_' + hhmm + '_Route_Manifest';
+}
+
 function exportAuditedCircuitCsv(pkgs) {
   const sorted = sortPackagesBySequenceNumeric(pkgs);
   recordBarcodesInSessionLedger(sorted);
-
-  const stamp = getTodayDateStamp();
-  const baseFilename = ((preloadSession && preloadSession.filename) || 'manifest').replace(/\.[^/.]+$/, '');
+  const outFilename = buildRouteManifestFilename('Spoke');
 
   const rows = sorted.map((p, idx) => {
     const addrInfo = parseStructuredAddress(p.primaryAddr || p.address, p.unit, p.city, p.state, p.zip);
@@ -5205,16 +5319,14 @@ function exportAuditedCircuitCsv(pkgs) {
     };
   });
 
-  downloadExportFile(rows, `${baseFilename}_circuit_${stamp}`, 'csv');
+  downloadExportFile(rows, outFilename, 'csv');
   showToast(`Exported ${rows.length} sequence-ordered stops for Circuit! Barcodes recorded in Ledger.`, 'ok');
 }
 
 function exportAuditedRoadWarriorCsv(pkgs) {
   const sorted = sortPackagesBySequenceNumeric(pkgs);
   recordBarcodesInSessionLedger(sorted);
-
-  const stamp = getTodayDateStamp();
-  const baseFilename = ((preloadSession && preloadSession.filename) || 'manifest').replace(/\.[^/.]+$/, '');
+  const outFilename = buildRouteManifestFilename('RoadWarrior');
 
   const rows = sorted.map((p, idx) => {
     const addrInfo = parseStructuredAddress(p.primaryAddr || p.address, p.unit, p.city, p.state, p.zip);
@@ -5230,7 +5342,7 @@ function exportAuditedRoadWarriorCsv(pkgs) {
     };
   });
 
-  downloadExportFile(rows, `${baseFilename}_roadwarrior_${stamp}`, 'csv');
+  downloadExportFile(rows, outFilename, 'csv');
   showToast(`Exported ${rows.length} stops for RoadWarrior!`, 'ok');
 }
 
@@ -7179,9 +7291,11 @@ let currentGenScanTarget = 'barcodeNumber';
 let genLastDecoded = '';
 let genLastDecodedTime = 0;
 let genTorchActive = false;
+let genScanCallback = null;
 
-async function openGenerateScanner(targetInputId) {
+async function openGenerateScanner(targetInputId, onDecodeCallback) {
   currentGenScanTarget = targetInputId || 'barcodeNumber';
+  genScanCallback = typeof onDecodeCallback === 'function' ? onDecodeCallback : null;
   genLastDecoded = '';
   genLastDecodedTime = 0;
   genTorchActive = false;
@@ -7338,41 +7452,276 @@ function handleGenerateScanResult(rawCode, format) {
   // 2. Automatically close camera viewfinder
   closeGenerateScanner();
 
-  // 3. Clean raw code and extract tracking number if embedded
+  // 3. Parse 2D/1D shipping payload & enrich from active manifest
   const rawTrimmed = String(rawCode).trim();
   let trackingClean = rawTrimmed;
+  let parsedStreet = '';
+  let parsedClient = '';
+  let parsedStopLabel = '';
 
-  if (typeof parseOutagePayload === 'function') {
+  if (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.parseShippingBarcodePayload) {
+    const parsed = StreetNormalizer.parseShippingBarcodePayload(rawTrimmed);
+    if (parsed && parsed.trackingBarcode) trackingClean = parsed.trackingBarcode.trim();
+    if (parsed && parsed.streetAddress) parsedStreet = parsed.streetAddress.trim();
+    if (parsed && parsed.clientName) parsedClient = parsed.clientName.trim();
+  } else if (typeof parseOutagePayload === 'function') {
     const parsed = parseOutagePayload(rawTrimmed);
-    if (parsed && parsed.barcode) {
-      trackingClean = parsed.barcode.trim();
+    if (parsed && parsed.barcode) trackingClean = parsed.barcode.trim();
+    if (parsed && parsed.address) parsedStreet = parsed.address.trim();
+    if (parsed && parsed.recipient) parsedClient = parsed.recipient.trim();
+  }
+
+  // Cross-reference against active loaded manifest
+  if (preloadSession && Array.isArray(preloadSession.packages) && trackingClean) {
+    const match = preloadSession.packages.find(p =>
+      String(p.barcode || '').toUpperCase().trim() === trackingClean.toUpperCase()
+    );
+    if (match) {
+      parsedStreet = match.addressLine1 || match.normalizedStreet || match.cardAddress || parsedStreet;
+      if (match.recipient && !parsedClient) parsedClient = match.recipient;
+      if (match.seq && match.seq !== '?') {
+        parsedStopLabel = 'Stop #' + match.seq + (parsedClient ? ' · ' + parsedClient : '');
+      }
     }
+  }
+  if (!parsedStopLabel && parsedClient) parsedStopLabel = parsedClient;
+
+  const combinedLabel = [parsedStreet, parsedClient && !parsedStopLabel.includes(parsedClient) ? parsedClient : ''].filter(Boolean).join(' - ');
+  $('#generateStreetClientLabel').val(combinedLabel);
+  $('#generateStopLabelHidden').val(parsedStopLabel);
+  $('#generateClientNameHidden').val(parsedClient);
+
+  if (genScanCallback) {
+    const cb = genScanCallback;
+    genScanCallback = null;
+    try { cb(trackingClean, { street: parsedStreet, client: parsedClient, stopLabel: parsedStopLabel, raw: rawTrimmed }); } catch (e) {}
   }
 
   // 4. Auto-detect 2D vs 1D Symbology
   const fmtLower = String(format || '').toLowerCase();
-  const is2D = fmtLower.includes('qr') ||
-               fmtLower.includes('matrix') ||
-               fmtLower.includes('aztec') ||
-               fmtLower.includes('pdf') ||
-               rawTrimmed.startsWith('http://') ||
-               rawTrimmed.startsWith('https://') ||
-               (rawTrimmed.startsWith('{') && rawTrimmed.endsWith('}')) ||
-               (rawTrimmed.startsWith('[') && rawTrimmed.endsWith(']'));
+  const isPureQrUrl = rawTrimmed.startsWith('http://') || rawTrimmed.startsWith('https://');
+  const is2D = (fmtLower.includes('qr') || isPureQrUrl || (rawTrimmed.startsWith('{') && rawTrimmed.endsWith('}'))) &&
+               currentGenScanTarget === 'qrInput';
 
   if (is2D) {
-    // Switch to QR Code (2D) mode
     switchGenerateMode('qr');
     $('#qrInput').val(rawTrimmed);
     $('#barcodeNumber').val(trackingClean.toUpperCase());
     generateQrCode();
     showToast(`Decoded 2D Code: ${trackingClean || rawTrimmed}`, 'ok');
   } else {
-    // Switch to Code 128 (1D linear) mode
     switchGenerateMode('barcode');
     $('#barcodeNumber').val(trackingClean.toUpperCase());
     $('#qrInput').val(trackingClean);
     render();
-    showToast(`Decoded Barcode: ${trackingClean.toUpperCase()}`, 'ok');
+    showToast(`Decoded: ${trackingClean.toUpperCase()}${parsedStreet ? ' • ' + parsedStreet : ''}`, 'ok');
+  }
+}
+
+/* -------------------------------------------------- Dynamic Zones, Ordered Street Memory & Daily Driver Assignment -------------------------------------------------- */
+
+function renderZoneFilterChips() {
+  const strip = $('#preloadZoneChipStrip');
+  if (!strip.length || !preloadSession || !preloadSession.packages) return;
+  const pkgs = preloadSession.packages;
+  const zones = (preloadZoneConfig && preloadZoneConfig.zones) || [];
+  const unassignedCount = pkgs.filter(p => !p.assignedZoneId || p.assignedZoneId === 'unassigned').length;
+  const allActive = preloadActiveZoneIds.size === 0;
+  let html = '<button type="button" class="zone-filter-chip ' + (allActive ? 'active' : '') + '" onclick="toggleZoneFilterChip(\'all\')">All Zones <span class="zone-driver-tag">(' + pkgs.length + ')</span></button>';
+  zones.forEach(z => {
+    const cnt = pkgs.filter(p => p.assignedZoneId === z.id).length;
+    const isActive = preloadActiveZoneIds.has(z.id);
+    const drv = z.driverName ? ' · ' + escapeHtml(z.driverName) : '';
+    const styleAttr = isActive ? 'style="background:' + z.color + ';color:#fff;" data-zone-color="' + z.color + '"' : '';
+    html += '<button type="button" class="zone-filter-chip ' + (isActive ? 'active' : '') + '" ' + styleAttr + ' onclick="toggleZoneFilterChip(\'' + z.id + '\')">' + escapeHtml(z.name) + '<span class="zone-driver-tag">' + drv + ' (' + cnt + ')</span></button>';
+  });
+  if (unassignedCount > 0) {
+    const isUnActive = preloadActiveZoneIds.has('unassigned');
+    html += '<button type="button" class="zone-filter-chip ' + (isUnActive ? 'active' : '') + '" onclick="toggleZoneFilterChip(\'unassigned\')">Unassigned <span class="zone-driver-tag">(' + unassignedCount + ')</span></button>';
+  }
+  strip.html(html);
+}
+
+function toggleZoneFilterChip(zoneId) {
+  if (zoneId === 'all') {
+    preloadActiveZoneIds.clear();
+  } else {
+    if (preloadActiveZoneIds.has(zoneId)) preloadActiveZoneIds.delete(zoneId);
+    else preloadActiveZoneIds.add(zoneId);
+  }
+  savePreloadSession();
+  renderZoneFilterChips();
+  updatePreloadMetrics();
+  renderPreloadTable();
+}
+
+function renderRouteZonesSheet() {
+  const container = $('#routeZonesSheetBody');
+  if (!container.length) return;
+  const zones = (preloadZoneConfig && preloadZoneConfig.zones) || [];
+  const driverBarHtml = zones.map(z =>
+    '<div class="d-flex align-items-center gap-2 mb-2">' +
+      '<span style="width:10px;height:10px;border-radius:50%;background:' + z.color + ';flex-shrink:0;"></span>' +
+      '<span class="fw-bold small" style="min-width:74px;">' + escapeHtml(z.name) + '</span>' +
+      '<input type="text" class="form-control form-control-sm" placeholder="Today\'s Driver (e.g., Maria)" value="' + escapeHtml(z.driverName || '') + '" onchange="setZoneDriverAssignment(\'' + z.id + '\', this.value)">' +
+    '</div>'
+  ).join('');
+  const zoneOptionsHtml = zones.map(z => '<option value="' + z.id + '">' + escapeHtml(z.name) + (z.driverName ? ' (' + escapeHtml(z.driverName) + ')' : '') + '</option>').join('');
+  const zoneCardsHtml = zones.map(z => {
+    const streets = z.streets || [];
+    const streetsListHtml = streets.length ? streets.map((st, idx) =>
+      '<div class="zone-street-item mb-1">' +
+        '<span class="text-truncate">' + (idx + 1) + '. ' + escapeHtml(st) + '</span>' +
+        '<div class="d-flex align-items-center gap-1 flex-shrink-0">' +
+          '<button type="button" class="btn btn-sm btn-light py-0 px-1" onclick="moveZoneStreet(\'' + z.id + '\', ' + idx + ', -1)" ' + (idx === 0 ? 'disabled' : '') + '><i class="bi bi-arrow-up"></i></button>' +
+          '<button type="button" class="btn btn-sm btn-light py-0 px-1" onclick="moveZoneStreet(\'' + z.id + '\', ' + idx + ', 1)" ' + (idx === streets.length - 1 ? 'disabled' : '') + '><i class="bi bi-arrow-down"></i></button>' +
+          '<button type="button" class="btn btn-sm btn-outline-danger py-0 px-1" onclick="removeZoneStreet(\'' + z.id + '\', ' + idx + ')"><i class="bi bi-x"></i></button>' +
+        '</div>' +
+      '</div>'
+    ).join('') : '<div class="text-muted small py-1">No streets saved yet. Capture from Stop Range above or add below.</div>';
+    return '<div class="zone-card">' +
+      '<div class="d-flex align-items-center justify-content-between gap-2 mb-2">' +
+        '<div class="d-flex align-items-center gap-2 flex-grow-1">' +
+          '<span style="width:12px;height:12px;border-radius:50%;background:' + z.color + ';flex-shrink:0;"></span>' +
+          '<input type="text" class="form-control form-control-sm fw-bold" value="' + escapeHtml(z.name) + '" onchange="renameZoneInConfig(\'' + z.id + '\', this.value)">' +
+        '</div>' +
+        (zones.length > 1 ? '<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="deleteZoneFromConfig(\'' + z.id + '\')"><i class="bi bi-trash"></i></button>' : '') +
+      '</div>' +
+      '<div class="mb-2" style="max-height:150px;overflow-y:auto;">' + streetsListHtml + '</div>' +
+      '<div class="input-group input-group-sm">' +
+        '<input type="text" id="addStreetInput_' + z.id + '" class="form-control" placeholder="Add street (e.g. OAKWOOD DR)">' +
+        '<button type="button" class="btn btn-dark" onclick="addStreetToZoneFromInput(\'' + z.id + '\')">+ Add</button>' +
+      '</div>' +
+    '</div>';
+  }).join('');
+  container.html(
+    '<div class="mb-3 p-2 rounded-3 border bg-light"><div class="fw-bold small text-dark mb-2"><i class="bi bi-person-badge me-1 text-primary"></i>Today\'s Driver Assignments</div>' + driverBarHtml + '</div>' +
+    '<div class="mb-3 p-2 rounded-3 border bg-white"><div class="fw-bold small text-dark mb-1"><i class="bi bi-lightning-charge text-warning me-1"></i>1-Tap Capture Streets from Stop Range</div><div class="text-muted mb-2" style="font-size:11px;">Extract ordered street names from active manifest stops (e.g., 203 to 320).</div><div class="d-flex gap-2 mb-2"><input type="number" id="captureZoneStartSeq" class="form-control form-control-sm" placeholder="Start #"><input type="number" id="captureZoneEndSeq" class="form-control form-control-sm" placeholder="End #"></div><div class="d-flex gap-2"><select id="captureZoneTargetSelect" class="form-select form-select-sm">' + zoneOptionsHtml + '</select><button type="button" class="btn btn-sm btn-primary text-nowrap" onclick="captureStreetsFromStopRange()">Capture</button></div></div>' +
+    '<div class="d-flex align-items-center justify-content-between mb-2"><div class="fw-bold small text-dark">Configured Zones (' + zones.length + ')</div><button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" onclick="addZoneToConfig()">+ New Zone</button></div>' +
+    zoneCardsHtml
+  );
+}
+
+function saveZonesAndRefresh() {
+  applySpatialSlottingToSession();
+  persistUserPrefs();
+  savePreloadSession();
+  renderRouteZonesSheet();
+  renderZoneFilterChips();
+  updatePreloadMetrics();
+  renderPreloadTable();
+}
+
+function setZoneDriverAssignment(zoneId, driverName) {
+  const z = (preloadZoneConfig.zones || []).find(x => x.id === zoneId);
+  if (!z) return;
+  z.driverName = String(driverName || '').trim();
+  saveZonesAndRefresh();
+}
+
+function renameZoneInConfig(zoneId, newName) {
+  const z = (preloadZoneConfig.zones || []).find(x => x.id === zoneId);
+  if (!z || !String(newName || '').trim()) return;
+  z.name = String(newName).trim();
+  saveZonesAndRefresh();
+}
+
+function addZoneToConfig() {
+  const palette = ['#2563EB', '#7C3AED', '#059669', '#D97706', '#DC2626', '#0891B2'];
+  const idx = (preloadZoneConfig.zones || []).length;
+  const id = 'zone_' + Date.now().toString(36);
+  preloadZoneConfig.zones.push({ id, name: 'Zone ' + String.fromCharCode(65 + (idx % 26)), color: palette[idx % palette.length], driverName: '', streets: [] });
+  saveZonesAndRefresh();
+}
+
+function deleteZoneFromConfig(zoneId) {
+  if (!preloadZoneConfig.zones || preloadZoneConfig.zones.length <= 1) return;
+  preloadZoneConfig.zones = preloadZoneConfig.zones.filter(z => z.id !== zoneId);
+  preloadActiveZoneIds.delete(zoneId);
+  saveZonesAndRefresh();
+}
+
+function addStreetToZoneFromInput(zoneId) {
+  const input = document.getElementById('addStreetInput_' + zoneId);
+  if (!input) return;
+  const raw = input.value.trim();
+  if (!raw) return;
+  const norm = (typeof StreetNormalizer !== 'undefined') ? StreetNormalizer.normalizeStreetAddress(raw).normalizedStreet : raw.toUpperCase();
+  const z = (preloadZoneConfig.zones || []).find(x => x.id === zoneId);
+  if (!z) return;
+  if (!z.streets.includes(norm)) z.streets.push(norm);
+  input.value = '';
+  saveZonesAndRefresh();
+}
+
+function moveZoneStreet(zoneId, idx, dir) {
+  const z = (preloadZoneConfig.zones || []).find(x => x.id === zoneId);
+  if (!z || !z.streets) return;
+  const target = idx + dir;
+  if (target < 0 || target >= z.streets.length) return;
+  const tmp = z.streets[idx];
+  z.streets[idx] = z.streets[target];
+  z.streets[target] = tmp;
+  saveZonesAndRefresh();
+}
+
+function removeZoneStreet(zoneId, idx) {
+  const z = (preloadZoneConfig.zones || []).find(x => x.id === zoneId);
+  if (!z || !z.streets) return;
+  z.streets.splice(idx, 1);
+  saveZonesAndRefresh();
+}
+
+function captureStreetsFromStopRange() {
+  if (!preloadSession || !preloadSession.packages) return;
+  const startSeq = parseFloat($('#captureZoneStartSeq').val());
+  const endSeq = parseFloat($('#captureZoneEndSeq').val());
+  const targetId = $('#captureZoneTargetSelect').val();
+  if (!Number.isFinite(startSeq) || !Number.isFinite(endSeq)) { showToast('Enter valid Start # and End # stops', 'warn'); return; }
+  const minS = Math.min(startSeq, endSeq), maxS = Math.max(startSeq, endSeq);
+  const z = (preloadZoneConfig.zones || []).find(x => x.id === targetId);
+  if (!z) return;
+  const sorted = sortPackagesBySequenceNumeric(preloadSession.packages);
+  let addedCount = 0;
+  sorted.forEach(p => {
+    const num = parseFloat(p.seq);
+    if (Number.isFinite(num) && num >= minS && num <= maxS && p.normalizedStreet) {
+      if (!z.streets.includes(p.normalizedStreet)) { z.streets.push(p.normalizedStreet); addedCount++; }
+    }
+  });
+  saveZonesAndRefresh();
+  showToast('Captured ' + addedCount + ' street(s) into ' + z.name, 'ok');
+}
+
+function openAssignStreetToZoneModal(pkgId) {
+  if (!preloadSession || !preloadSession.packages) return;
+  const pkg = preloadSession.packages.find(p => p.id === pkgId);
+  if (!pkg) return;
+  pendingAssignZonePkgId = pkgId;
+  $('#assignStreetLabelText').text(pkg.normalizedStreet || pkg.cardAddress || pkg.address);
+  const zones = (preloadZoneConfig && preloadZoneConfig.zones) || [];
+  $('#assignStreetZoneButtons').html(zones.map(z =>
+    '<button type="button" class="btn btn-sm text-start fw-bold border" style="border-left:4px solid ' + z.color + ' !important;" onclick="confirmAssignStreetToZone(\'' + z.id + '\')">' +
+      escapeHtml(z.name) + (z.driverName ? ' <span class="text-muted fw-normal">(' + escapeHtml(z.driverName) + ')</span>' : '') +
+    '</button>'
+  ).join(''));
+  if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('assignStreetToZoneModal')).show();
+  }
+}
+
+function confirmAssignStreetToZone(zoneId) {
+  if (!pendingAssignZonePkgId || !preloadSession || !preloadSession.packages) return;
+  const pkg = preloadSession.packages.find(p => p.id === pendingAssignZonePkgId);
+  const z = (preloadZoneConfig.zones || []).find(x => x.id === zoneId);
+  if (pkg && z && pkg.normalizedStreet) {
+    if (!z.streets.includes(pkg.normalizedStreet)) z.streets.push(pkg.normalizedStreet);
+    saveZonesAndRefresh();
+    showToast('Assigned ' + pkg.normalizedStreet + ' to ' + z.name, 'ok');
+  }
+  pendingAssignZonePkgId = null;
+  if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+    const inst = bootstrap.Modal.getInstance(document.getElementById('assignStreetToZoneModal'));
+    if (inst) inst.hide();
   }
 }

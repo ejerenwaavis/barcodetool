@@ -351,6 +351,16 @@
                       <span class="rt-dot d-none" id="rtDotDriversZip"></span>
                     </button>
                   </li>
+                  <li>
+                    <button class="dropdown-item route-tool-item" type="button" onclick="openRouteToolSheet('routeZones')">
+                      <span class="rt-icon bg-danger-subtle text-danger"><i class="bi bi-geo-alt-fill"></i></span>
+                      <span class="rt-text">
+                        <strong>Route Zones &amp; Streets</strong>
+                        <small>Spatial slotting, zones &amp; daily drivers</small>
+                      </span>
+                      <span class="rt-dot d-none" id="rtDotRouteZones"></span>
+                    </button>
+                  </li>
                   <li><hr class="dropdown-divider my-1"></li>
                   <li class="px-3 py-1">
                     <span class="text-uppercase fw-bold text-muted" style="font-size:10px; letter-spacing:0.05em;">Sync &amp; Session Vault</span>
@@ -569,6 +579,9 @@
                   </div>
                 </div>
 
+                <!-- Multi-Select Route Zone Filter Chips -->
+                <div class="zone-chip-strip mb-2" id="preloadZoneChipStrip" style="display:none;"></div>
+
                 <!-- 5 Filter Pill Tabs: All, Local, New (Delta), Pending, Scanned -->
                 <div class="manifest-pill-tabs mb-2.5" id="preloadFilterStatusGroup">
                   <button type="button" class="m-pill-tab active" data-status="all" onclick="setPreloadStatusFilter('all')">
@@ -711,12 +724,12 @@
 
             <div id="generateBarcodeMode">
               <div class="section-label">Code 128 Barcode <span>Single Label</span></div>
-              <div class="d-flex gap-2 mb-3">
+              <div class="d-flex gap-2 mb-2">
                 <div class="scan-input-wrap has-dual-actions flex-grow-1">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3"/><rect x="9" y="9" width="6" height="6"/></svg>
                   <input type="text" id="barcodeNumber" style="text-transform:uppercase" class="scan-input mono" value="<%= (tracking ? tracking : '') %>" placeholder="Start typing tracking number..." aria-label="tracking">
                   <div class="scan-input-actions">
-                    <button type="button" class="gen-action-btn btn-scan" onclick="openGenerateScanner('barcodeNumber')" title="Camera Scan Barcode / QR (Fast Regenerate)">
+                    <button type="button" class="gen-action-btn btn-scan" onclick="openGenerateScanner('barcodeNumber', handleGenerateTabBarcodeCallback)" title="Camera Scan Barcode / QR (Fast Regenerate)">
                       <i class="bi bi-upc-scan"></i>
                       <span>Scan</span>
                     </button>
@@ -727,6 +740,23 @@
                   </div>
                 </div>
                 <button onclick="trackPackage()" id="trackPackageBtn" class="btn primary disabled" style="flex:0 0 auto; padding:10px 18px;">Track</button>
+              </div>
+              <div class="mb-2.5">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                  <label class="small fw-bold text-muted mb-0" for="generateStreetClientLabel" style="font-size:11px;">
+                    Street / Client Label <span class="fw-normal">(Imprinted on Image &amp; Filename)</span>
+                  </label>
+                  <span id="generateManifestMatchHint" class="badge bg-success-subtle text-success border border-success-subtle d-none" style="font-size:10px;">Matched Manifest</span>
+                </div>
+                <div class="input-group input-group-sm">
+                  <span class="input-group-text bg-white"><i class="bi bi-geo-alt text-primary"></i></span>
+                  <input type="text" id="generateStreetClientLabel" class="form-control fw-semibold" placeholder="e.g. 1488 OAKWOOD DR" oninput="render(); updateExportModal();">
+                  <button type="button" class="btn btn-outline-secondary" onclick="$('#generateStreetClientLabel').val(''); $('#generateStopLabelHidden').val(''); $('#generateClientNameHidden').val(''); $('#generateManifestMatchHint').addClass('d-none'); render(); updateExportModal();" title="Clear label">
+                    <i class="bi bi-x"></i>
+                  </button>
+                </div>
+                <input type="hidden" id="generateStopLabelHidden" value="">
+                <input type="hidden" id="generateClientNameHidden" value="">
               </div>
               <input disabled type="text" id="barcodeBrand" style="text-transform:uppercase" class="d-none d-print-none form-control" placeholder="Brand Name">
 
@@ -751,7 +781,7 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3"/><rect x="9" y="9" width="6" height="6"/></svg>
                 <input type="text" id="qrInput" class="scan-input mono" placeholder="Enter text or URL to generate QR code">
                 <div class="scan-input-actions">
-                  <button type="button" class="gen-action-btn btn-scan" onclick="openGenerateScanner('qrInput')" title="Camera Scan Barcode / QR (Fast Regenerate)">
+                  <button type="button" class="gen-action-btn btn-scan" onclick="openGenerateScanner('qrInput', handleGenerateTabBarcodeCallback)" title="Camera Scan Barcode / QR (Fast Regenerate)">
                     <i class="bi bi-upc-scan"></i>
                     <span>Scan</span>
                   </button>
@@ -1561,18 +1591,21 @@
         <span class="badge bg-light text-dark border" id="auditTargetBadge" style="font-size:10.5px;">Audit</span>
       </div>
       <div class="offcanvas-body sheet-body">
-        <!-- Source Provenance Filter Pills (Local App Scans vs External Carrier Manifest) -->
+        <!-- Source Provenance Filter Pills (4 Modes) -->
         <div class="sheet-section mb-2.5">
-          <label class="sheet-label mb-1">Scan Source Filter</label>
-          <div class="audit-source-pills" id="auditSourcePillGroup">
+          <label class="sheet-label mb-1">Scan Provenance Filter</label>
+          <div class="audit-source-pills-4" id="auditSourcePillGroup">
+            <button type="button" class="audit-source-pill" data-source="all_scanned" id="auditSourceAllScanned" onclick="setAuditSourceMode('all_scanned')">
+              All Scanned (Local OR Carrier)
+            </button>
             <button type="button" class="audit-source-pill active" data-source="local_only" id="auditSourceLocalOnly" onclick="setAuditSourceMode('local_only')">
               Local Scans Only
             </button>
             <button type="button" class="audit-source-pill" data-source="local_unsynced" id="auditSourceLocalUnsynced" onclick="setAuditSourceMode('local_unsynced')">
               Local &amp; Unsynced
             </button>
-            <button type="button" class="audit-source-pill" data-source="all_scanned" id="auditSourceAllScanned" onclick="setAuditSourceMode('all_scanned')">
-              All Scanned
+            <button type="button" class="audit-source-pill" data-source="all_items" id="auditSourceAllItems" onclick="setAuditSourceMode('all_items')">
+              All Items (Incl. Unscanned)
             </button>
           </div>
           <div class="small text-muted mt-1" id="auditSourceHintText" style="font-size:10.5px;">
@@ -2000,6 +2033,80 @@
       </div>
     </div>
 
+    <!-- SHEET 9: DYNAMIC ROUTE ZONES, DAILY DRIVERS & ORDERED STREET MEMORY -->
+    <div class="offcanvas offcanvas-bottom route-bottom-sheet" tabindex="-1" id="routeZonesSheet" aria-labelledby="routeZonesSheetLabel">
+      <div class="sheet-drag-handle"></div>
+      <div class="offcanvas-header sheet-header">
+        <button type="button" class="sheet-back-btn" data-bs-dismiss="offcanvas">
+          <i class="bi bi-arrow-left"></i> Back to Scanner
+        </button>
+        <span class="sheet-title" id="routeZonesSheetLabel">Route Zones &amp; Streets</span>
+        <button type="button" class="btn btn-sm btn-outline-primary py-0.5 px-2 fw-bold" style="font-size:11px;" onclick="addNewCustomZone()">
+          <i class="bi bi-plus-lg"></i> Zone
+        </button>
+      </div>
+      <div class="offcanvas-body sheet-body">
+        <!-- 1. Today's Driver Assignments Bar -->
+        <div class="sheet-section mb-3 p-2.5 rounded-3 border bg-light">
+          <label class="sheet-label mb-1.5">
+            <i class="bi bi-person-badge me-1 text-primary"></i>Today's Driver Assignments
+          </label>
+          <div id="zoneDriverAssignmentsBar" class="d-flex flex-column gap-1.5"></div>
+        </div>
+
+        <!-- 2. 1-Tap Capture Streets from Stop Range -->
+        <div class="sheet-section mb-3 p-2.5 rounded-3 border bg-white">
+          <label class="sheet-label mb-1.5">
+            <i class="bi bi-magic me-1 text-success"></i>Capture Streets from Stop Range
+          </label>
+          <div class="d-flex gap-1.5 align-items-center flex-wrap">
+            <input type="number" id="captureRangeStart" class="form-control form-control-sm mono" style="width:74px;" placeholder="Start">
+            <span class="small text-muted fw-bold">to</span>
+            <input type="number" id="captureRangeEnd" class="form-control form-control-sm mono" style="width:74px;" placeholder="End">
+            <select id="captureRangeTargetZone" class="form-select form-select-sm flex-grow-1" style="min-width:110px;"></select>
+            <button type="button" class="btn btn-sm primary fw-bold px-2.5" onclick="captureStreetsFromStopRange()">
+              Capture
+            </button>
+          </div>
+          <div class="small text-muted mt-1" style="font-size:10.5px;">
+            Extracts all unique normalized streets between Start &amp; End stop numbers in route order.
+          </div>
+        </div>
+
+        <!-- 3. Zone Selector Tabs & Ordered Street Memory Editor -->
+        <div class="sheet-section">
+          <div class="d-flex align-items-center justify-content-between mb-1.5">
+            <label class="sheet-label mb-0">Zone Ordered Street Memory</label>
+            <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" style="font-size:10.5px;" onclick="reslotActiveManifestNow()">
+              <i class="bi bi-arrow-repeat me-1"></i>Re-Slot Now
+            </button>
+          </div>
+          <div id="zoneEditorTabs" class="d-flex flex-wrap gap-1.5 mb-2"></div>
+          <div id="zoneEditorBody" class="p-2.5 rounded-3 border bg-white"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ASSIGN STREET TO ZONE MODAL (1-Tap from Package Cards) -->
+    <div class="modal fade" id="assignStreetToZoneModal" tabindex="-1" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content">
+          <div class="modal-header py-2 px-3">
+            <h6 class="modal-title fw-bold mb-0" style="font-size:13.5px;">
+              <i class="bi bi-geo-alt-fill text-primary me-1"></i>Assign Street to Zone
+            </h6>
+            <button type="button" class="btn-close btn-sm" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body p-3">
+            <div class="small text-muted mb-1">Normalized Street:</div>
+            <div class="fw-bold mono text-dark p-2 rounded bg-light border mb-2.5" id="assignModalStreetName" style="font-size:12.5px;">--</div>
+            <div class="small text-muted mb-1.5">Tap a Zone to append this street to its ordered list:</div>
+            <div id="assignModalZoneButtons" class="d-flex flex-column gap-1.5"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Toast Notification Element -->
     <div id="appToast" class="d-print-none"></div>
 
@@ -2010,6 +2117,7 @@
   <!-- jQuery -->
   <script defer src="https://ajax.googleapis.com/ajax/libs/jquery/3.5.1/jquery.min.js"></script>
   <!-- Barcode Tool Engine -->
+  <script defer src="<%= body.domain %>/js/streetNormalizer.js?v=<%= Date.now() %>"></script>
   <script defer src="<%= body.domain %>/js/barcode.js?v=<%= Date.now() %>"></script>
 
   <!-- OCR Script -->
