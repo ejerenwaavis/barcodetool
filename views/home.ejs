@@ -301,17 +301,17 @@
             <input type="file" id="syncMergeFileInput" accept=".csv,.tsv,.txt,.xls,.xlsx,.zip" style="display:none;" onchange="handleSyncMergeFile(this.files[0]); this.value='';">
 
             <!-- 1. MINIMALIST SINGLE-ROW ROUTE CONTEXT BAR -->
-            <div class="preload-status-strip d-flex align-items-center justify-content-between" id="preloadStatusStrip">
-              <div class="d-flex align-items-center gap-2 overflow-hidden me-2 flex-wrap">
+            <div class="preload-status-strip d-flex align-items-center justify-content-between gap-2" id="preloadStatusStrip">
+              <div class="d-flex flex-wrap align-items-center gap-1.5 min-w-0 me-1">
                 <span class="route-context-pill text-truncate" id="preloadPoolBadge">Driver 1 — Route 1</span>
                 <span class="route-pkg-count text-nowrap" id="preloadSessionMiniInfo"><strong class="text-dark">0</strong> Pkgs</span>
-                <button type="button" class="delta-wave-pill d-none" id="preloadDeltaPill" onclick="setPreloadStatusFilter('delta')" title="Show New / Unexported Delta items">
+                <button type="button" class="delta-wave-pill d-none text-nowrap" id="preloadDeltaPill" onclick="setPreloadStatusFilter('delta')" title="Show New / Unexported Delta items">
                   <span class="delta-tri">▲</span> <span id="preloadDeltaPillCount">0</span> New
                 </button>
               </div>
 
               <!-- Single Route Tools Dropdown Trigger -->
-              <div class="dropdown flex-shrink-0">
+              <div class="dropdown flex-shrink-0 align-self-start align-self-sm-center">
                 <button class="route-tools-btn dropdown-toggle" type="button" id="routeToolsBtn" data-bs-toggle="dropdown" aria-expanded="false">
                   <i class="bi bi-sliders2"></i>
                   <span>Route Tools</span>
@@ -556,15 +556,15 @@
                 <div class="manifest-list-heading">
                   Manifest (<span id="preloadShowingCount">0</span>)
                 </div>
-                <div class="d-flex align-items-center gap-1.5 ms-auto">
-                  <button type="button" class="manifest-sort-pill" id="preloadSortToggleBtn" onclick="togglePreloadListSortMode()" title="Toggle display order between Seq # and Recent Scans First">
+                <div class="d-flex align-items-center gap-1.5 ms-auto flex-wrap">
+                  <button type="button" class="manifest-sort-pill manifest-header-pill" id="preloadSortToggleBtn" onclick="togglePreloadListSortMode()" title="Toggle display order between Seq # and Recent Scans First">
                     <i class="bi bi-sort-numeric-down" id="preloadSortToggleIcon"></i>
                     <span id="preloadSortToggleText">Sort: Seq #</span>
                   </button>
-                  <button type="button" class="btn-icon text-muted p-1" onclick="toggleManifestQuickSearch()" title="Quick search manifest">
-                    <i class="bi bi-search" style="font-size:13px;"></i>
+                  <button type="button" class="manifest-header-pill" onclick="toggleManifestQuickSearch()" title="Quick search manifest">
+                    <i class="bi bi-search" style="font-size:11px;"></i>
                   </button>
-                  <button class="btn-link-sub" type="button" data-bs-toggle="collapse" data-bs-target="#preloadTableCollapse">Toggle View</button>
+                  <button class="manifest-header-pill" type="button" data-bs-toggle="collapse" data-bs-target="#preloadTableCollapse">Toggle View</button>
                 </div>
               </div>
 
@@ -580,7 +580,7 @@
                 </div>
 
                 <!-- Multi-Select Route Zone Filter Chips -->
-                <div class="zone-chip-strip mb-2" id="preloadZoneChipStrip" style="display:none;"></div>
+                <div class="zone-chip-strip mb-1.5" id="preloadZoneChipStrip"></div>
 
                 <!-- 5 Filter Pill Tabs: All, Local, New (Delta), Pending, Scanned -->
                 <div class="manifest-pill-tabs mb-2.5" id="preloadFilterStatusGroup">
@@ -682,46 +682,6 @@
             </div>
 
             <!-- MODE A: Code 128 Barcode -->
-            
-            <!-- Inline Fast Camera Scanner for Generate Tab -->
-            <div id="generateScannerInline" class="gen-scanner-inline mb-3" style="display:none;">
-              <div class="gen-scanner-header d-flex align-items-center justify-content-between p-2 px-3">
-                <div class="d-flex align-items-center gap-2">
-                  <span class="gen-scanner-pulse-dot"></span>
-                  <strong style="font-size:0.85rem; color:#FFFFFF;">Scan Barcode or QR Code to Auto-Fill</strong>
-                </div>
-                <div class="d-flex align-items-center gap-2">
-                  <button type="button" class="btn btn-sm btn-icon text-white p-0" id="genTorchBtn" onclick="toggleGenTorch()" title="Toggle Flashlight" style="display:none; width:28px; height:28px;">
-                    <i class="bi bi-lightbulb" style="font-size:1.05rem;"></i>
-                  </button>
-                  <button type="button" class="btn-close btn-close-white btn-sm" aria-label="Close" onclick="closeGenerateScanner()"></button>
-                </div>
-              </div>
-              <div class="gen-scanner-viewport">
-                <video id="generateVideo" playsinline autoplay muted></video>
-                <div class="gen-scanner-overlay">
-                  <div class="gen-scanner-reticle">
-                    <div class="gen-reticle-corner tl"></div>
-                    <div class="gen-reticle-corner tr"></div>
-                    <div class="gen-reticle-corner bl"></div>
-                    <div class="gen-reticle-corner br"></div>
-                    <div class="gen-laser-line"></div>
-                  </div>
-                </div>
-                <div class="gen-scanner-hint">
-                  <span id="generateScannerStatus">Point lens at 1D Barcode or 2D QR Code...</span>
-                </div>
-              </div>
-              <div class="gen-scanner-footer p-2 px-3 d-flex justify-content-between align-items-center">
-                <button type="button" class="btn ghost btn-sm py-1 px-3" onclick="closeGenerateScanner()" style="font-size:0.8rem; background:rgba(255,255,255,0.08); color:#FFFFFF; border-color:rgba(255,255,255,0.2);">
-                  <i class="bi bi-x-circle me-1"></i> Cancel
-                </button>
-                <span class="text-white-50" style="font-size:0.75rem;">
-                  <i class="bi bi-magic me-1 text-warning"></i> Instant Decode &amp; Auto-Generate
-                </span>
-              </div>
-            </div>
-
             <div id="generateBarcodeMode">
               <div class="section-label">Code 128 Barcode <span>Single Label</span></div>
               <div class="d-flex gap-2 mb-2">
@@ -729,7 +689,7 @@
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3"/><rect x="9" y="9" width="6" height="6"/></svg>
                   <input type="text" id="barcodeNumber" style="text-transform:uppercase" class="scan-input mono" value="<%= (tracking ? tracking : '') %>" placeholder="Start typing tracking number..." aria-label="tracking">
                   <div class="scan-input-actions">
-                    <button type="button" class="gen-action-btn btn-scan" onclick="openGenerateScanner('barcodeNumber', handleGenerateTabBarcodeCallback)" title="Camera Scan Barcode / QR (Fast Regenerate)">
+                    <button type="button" class="gen-action-btn btn-scan" onclick="openGenerateScanner('barcodeNumber', window.handleGenerateTabBarcodeCallback, 'generate')" title="Camera Scan Barcode / QR (Fast Regenerate)">
                       <i class="bi bi-upc-scan"></i>
                       <span>Scan</span>
                     </button>
@@ -749,9 +709,9 @@
                   <span id="generateManifestMatchHint" class="badge bg-success-subtle text-success border border-success-subtle d-none" style="font-size:10px;">Matched Manifest</span>
                 </div>
                 <div class="input-group input-group-sm">
-                  <span class="input-group-text bg-white"><i class="bi bi-geo-alt text-primary"></i></span>
-                  <input type="text" id="generateStreetClientLabel" class="form-control fw-semibold" placeholder="e.g. 1488 OAKWOOD DR" oninput="render(); updateExportModal();">
-                  <button type="button" class="btn btn-outline-secondary" onclick="$('#generateStreetClientLabel').val(''); $('#generateStopLabelHidden').val(''); $('#generateClientNameHidden').val(''); $('#generateManifestMatchHint').addClass('d-none'); render(); updateExportModal();" title="Clear label">
+                  <span class="input-group-text bg-white px-2"><i class="bi bi-geo-alt text-primary"></i></span>
+                  <input type="text" id="generateStreetClientLabel" class="form-control fw-semibold px-2" style="font-size:13px; min-width:0;" placeholder="e.g. 1488 OAKWOOD DR" oninput="$('#generateManifestMatchHint').addClass('d-none'); render(); updateExportModal();">
+                  <button type="button" class="btn btn-outline-secondary px-2" onclick="$('#generateStreetClientLabel').val(''); $('#generateStopLabelHidden').val(''); $('#generateClientNameHidden').val(''); $('#generateManifestMatchHint').addClass('d-none'); render(); updateExportModal();" title="Clear label">
                     <i class="bi bi-x"></i>
                   </button>
                 </div>
@@ -781,7 +741,7 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3"/><rect x="9" y="9" width="6" height="6"/></svg>
                 <input type="text" id="qrInput" class="scan-input mono" placeholder="Enter text or URL to generate QR code">
                 <div class="scan-input-actions">
-                  <button type="button" class="gen-action-btn btn-scan" onclick="openGenerateScanner('qrInput', handleGenerateTabBarcodeCallback)" title="Camera Scan Barcode / QR (Fast Regenerate)">
+                  <button type="button" class="gen-action-btn btn-scan" onclick="openGenerateScanner('qrInput', window.handleGenerateTabBarcodeCallback, 'generate')" title="Camera Scan Barcode / QR (Fast Regenerate)">
                     <i class="bi bi-upc-scan"></i>
                     <span>Scan</span>
                   </button>
@@ -1334,6 +1294,49 @@
               </div>
             </div>
 
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ROOT-LEVEL CAMERA SCANNER VIEWFINDER MODAL (Works across Generate & all tabs) -->
+    <div class="modal fade" id="generateScannerModal" tabindex="-1" aria-labelledby="generateScannerModalLabel" aria-hidden="true" data-scan-mode="generate">
+      <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg overflow-hidden" style="background:var(--ink-900); border-radius:16px;">
+          <div class="gen-scanner-header d-flex align-items-center justify-content-between p-2.5 px-3">
+            <div class="d-flex align-items-center gap-2">
+              <span class="gen-scanner-pulse-dot"></span>
+              <strong id="generateScannerModalLabel" style="font-size:0.86rem; color:#FFFFFF;">Scan 1D Barcode or 2D Label</strong>
+            </div>
+            <div class="d-flex align-items-center gap-2">
+              <button type="button" class="btn btn-sm btn-icon text-white p-0" id="genTorchBtn" onclick="toggleGenTorch()" title="Toggle Flashlight" style="display:none; width:28px; height:28px;">
+                <i class="bi bi-lightbulb" style="font-size:1.05rem;"></i>
+              </button>
+              <button type="button" class="btn-close btn-close-white btn-sm" data-bs-dismiss="modal" aria-label="Close" onclick="closeGenerateScanner()"></button>
+            </div>
+          </div>
+          <div class="gen-scanner-viewport" style="height:240px;">
+            <video id="generateVideo" playsinline autoplay muted></video>
+            <div class="gen-scanner-overlay">
+              <div class="gen-scanner-reticle">
+                <div class="gen-reticle-corner tl"></div>
+                <div class="gen-reticle-corner tr"></div>
+                <div class="gen-reticle-corner bl"></div>
+                <div class="gen-reticle-corner br"></div>
+                <div class="gen-laser-line"></div>
+              </div>
+            </div>
+            <div class="gen-scanner-hint">
+              <span id="generateScannerStatus">Point lens at 1D Barcode or 2D QR / PDF417...</span>
+            </div>
+          </div>
+          <div class="gen-scanner-footer p-2 px-3 d-flex justify-content-between align-items-center" style="background:var(--ink-800); border-top:1px solid rgba(255,255,255,0.08);">
+            <button type="button" class="btn ghost btn-sm py-1 px-3" data-bs-dismiss="modal" onclick="closeGenerateScanner()" style="font-size:0.8rem; background:rgba(255,255,255,0.08); color:#FFFFFF; border-color:rgba(255,255,255,0.2);">
+              <i class="bi bi-x-circle me-1"></i> Cancel
+            </button>
+            <span class="text-white-50" style="font-size:0.75rem;">
+              <i class="bi bi-magic me-1 text-warning"></i> Auto-Fill Barcode &amp; Street
+            </span>
           </div>
         </div>
       </div>

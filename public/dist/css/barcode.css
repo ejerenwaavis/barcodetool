@@ -2121,6 +2121,7 @@ body {
   font-weight: 700;
   padding: 5px 12px;
   white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition: all .15s ease;
 }
@@ -2156,11 +2157,12 @@ body {
 .pkg-mobile-card {
   background: #FFFFFF;
   border: 1px solid #E2E8F0;
-  border-radius: 14px;
-  padding: 10px 12px;
+  border-radius: 13px;
+  padding: 9px 12px;
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
   transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
 }
 
@@ -2179,77 +2181,68 @@ body {
   box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
 }
 
-.pkg-card-left {
+.pkg-card-header-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  justify-content: space-between;
   gap: 8px;
+  width: 100%;
+}
+
+.pkg-card-id-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex-shrink: 0;
+  min-width: 0;
 }
 
 .pkg-seq-num {
-  font-size: 1.15rem;
+  font-size: 1.05rem;
   font-weight: 800;
   color: #0F172A;
-  min-width: 40px;
   letter-spacing: -0.02em;
-}
-
-.pkg-driver-stack {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 
 .pkg-route-pill {
   font-size: 10px;
   font-weight: 700;
-  padding: 2px 6px;
-  border-radius: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
   background: #F1F5F9;
   color: #334155;
   border: 1px solid #E2E8F0;
-  line-height: 1.2;
-}
-
-.pkg-driver-sub {
-  font-size: 10.5px;
-  font-weight: 600;
-  color: #475569;
-  max-width: 66px;
+  line-height: 1.25;
+  max-width: 130px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.pkg-card-right {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.pkg-card-line1 {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 8px;
-}
-
 .pkg-card-addr {
+  width: 100%;
+  min-width: 0;
   font-size: 13.5px;
   font-weight: 700;
   color: #0F172A;
   line-height: 1.28;
-  word-break: break-word;
+  overflow-wrap: break-word;
+  word-break: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .pkg-status-badges {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 4px;
-  flex-shrink: 0;
+  min-width: 0;
 }
 
 .pkg-badge {
@@ -2285,28 +2278,83 @@ body {
   border: 1px solid #6EE7B7;
 }
 
-.pkg-card-line2 {
+.pkg-card-util-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
 }
 
 .pkg-card-meta {
-  font-size: 11.8px;
+  font-size: 11.5px;
   color: #475569;
   display: flex;
   align-items: center;
   gap: 5px;
-  flex-wrap: wrap;
   min-width: 0;
+  flex: 1;
+  overflow: hidden;
 }
 
 .pkg-card-barcode {
   font-family: var(--mono);
   font-weight: 600;
   color: #334155;
-  word-break: break-all;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: normal;
+}
+
+.pkg-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.pkg-util-btn {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  color: #475569;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+.pkg-util-btn:hover {
+  border-color: #94A3B8;
+  color: #0F172A;
+}
+
+.manifest-header-pill {
+  background: #F8FAFC;
+  border: 1px solid #CBD5E1;
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  text-decoration: none !important;
+  cursor: pointer;
+  transition: all .15s ease;
+}
+.manifest-header-pill:hover,
+.manifest-header-pill:active {
+  background: #F1F5F9;
+  border-color: #94A3B8;
+  color: #0F172A;
 }
 
 .pkg-card-time {

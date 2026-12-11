@@ -4445,41 +4445,44 @@ function renderPreloadTable() {
     const assignStreetBtnHtml = pkg.normalizedStreet
       ? '<button type="button" class="pkg-assign-zone-btn" onclick="openAssignStreetToZoneModal(\'' + pkg.id + '\')" title="Assign street to a Zone">' + (pkg.assignedZoneId && pkg.assignedZoneId !== 'unassigned' ? 'Zone' : '+ Zone') + '</button>'
       : '';
-    const seqDisplay = (pkg.seq === '?' || pkg.seq === '') ? '#--' : `#${pkg.seq}`;
+    const rawLabel = pkg.rawSeqLabel || pkg.seq;
+    const seqDisplay = (rawLabel === '?' || rawLabel === '' || rawLabel === undefined) ? '#--' : `#${rawLabel}`;
     const shortCode = pkg.routeShortCode || pkg.shortCode || 'D-R1';
     const driverName = pkg.driverName || 'Driver 1';
+    const routePillText = driverName ? `${shortCode} · ${driverName}` : shortCode;
     const addrLine = pkg.cardAddress || pkg.address;
     const timeDisplay = timeInfo.displayTime ? `<span class="pkg-card-time">• ${escapeHtml(timeInfo.displayTime)}</span>` : '';
     const toggleClass = isLocalScanned ? 'pkg-quick-toggle is-undo' : 'pkg-quick-toggle';
     const toggleLabel = isLocalScanned ? '<i class="bi bi-arrow-counterclockwise"></i> Undo' : '<i class="bi bi-check2"></i>';
     const toggleTitle = isLocalScanned ? 'Revert scan back to Pending' : 'Mark scanned';
+    const safeBarcodeAttr = String(pkg.barcode || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
     return `
       <div class="pkg-mobile-card ${cardStateClass}" id="preload-row-${pkg.id}">
-        <div class="pkg-card-left">
-          <div class="pkg-seq-num">${escapeHtml(seqDisplay)}</div>
-          <div class="pkg-driver-stack">
-            <span class="pkg-route-pill">${escapeHtml(shortCode)}</span>
-            <span class="pkg-driver-sub">${escapeHtml(driverName)}</span>
+        <div class="pkg-card-header-row">
+          <div class="pkg-card-id-group">
+            <span class="pkg-seq-num">${escapeHtml(seqDisplay)}</span>
+            <span class="pkg-route-pill" title="${escapeHtml(routePillText)}">${escapeHtml(routePillText)}</span>
+          </div>
+          <div class="pkg-status-badges">
+            ${zonePillHtml}
+            ${slotBadgeHtml}
+            ${newBadgeHtml}
+            ${statusBadgeHtml}
           </div>
         </div>
-        <div class="pkg-card-right">
-          <div class="pkg-card-line1">
-            <div class="pkg-card-addr">${escapeHtml(addrLine)}</div>
-            <div class="pkg-status-badges">
-              ${zonePillHtml}
-              ${slotBadgeHtml}
-              ${newBadgeHtml}
-              ${statusBadgeHtml}
-            </div>
+        <div class="pkg-card-addr">${escapeHtml(addrLine)}</div>
+        <div class="pkg-card-util-row">
+          <div class="pkg-card-meta">
+            <i class="bi bi-upc text-muted" style="font-size:12px; flex-shrink:0;"></i>
+            <span class="pkg-card-barcode" title="${escapeHtml(pkg.barcode)}">${escapeHtml(pkg.barcode)}</span>
+            ${timeDisplay}
           </div>
-          <div class="pkg-card-line2">
-            <div class="pkg-card-meta">
-              <i class="bi bi-geo-alt text-muted" style="font-size:11px;"></i>
-              <span class="pkg-card-barcode">${escapeHtml(pkg.barcode)}</span>
-              ${timeDisplay}
-              ${assignStreetBtnHtml}
-            </div>
+          <div class="pkg-card-actions">
+            ${assignStreetBtnHtml}
+            <button type="button" class="pkg-util-btn" onclick="copyPackageBarcode('${safeBarcodeAttr}')" title="Copy tracking barcode">
+              <i class="bi bi-copy"></i> Copy
+            </button>
             <button type="button" class="${toggleClass}" onclick="togglePreloadManualPackageStatus('${pkg.id}')" title="${toggleTitle}">
               ${toggleLabel}
             </button>
@@ -7288,27 +7291,82 @@ let genStream = null;
 let genDetector = null;
 let genZxingReader = null;
 let currentGenScanTarget = 'barcodeNumber';
+let currentGenScanMode = 'generate';
 let genLastDecoded = '';
 let genLastDecodedTime = 0;
 let genTorchActive = false;
 let genScanCallback = null;
+let genModalBound = false;
 
-async function openGenerateScanner(targetInputId, onDecodeCallback) {
+function handleGenerateTabBarcodeCallback(trackingClean, details) {
+  if (!trackingClean) return;
+  const upper = String(trackingClean).toUpperCase().trim();
+  if (currentGenScanTarget === 'qrInput') {
+    $('#qrInput').val((details && details.raw) || trackingClean);
+    $('#barcodeNumber').val(upper);
+  } else {
+    $('#barcodeNumber').val(upper);
+    $('#qrInput').val(trackingClean);
+  }
+  if (details && details.combinedLabel !== undefined) {
+    $('#generateStreetClientLabel').val(details.combinedLabel);
+  }
+  render();
+  updateExportModal();
+}
+window.handleGenerateTabBarcodeCallback = handleGenerateTabBarcodeCallback;
+
+function stopGenerateCameraTracksOnly() {
+  genScanning = false;
+  if (genZxingReader) {
+    try { genZxingReader.reset(); } catch (e) {}
+    genZxingReader = null;
+  }
+  if (genStream) {
+    try { genStream.getTracks().forEach(t => t.stop()); } catch (e) {}
+    genStream = null;
+  }
+  const video = document.getElementById('generateVideo');
+  if (video) video.srcObject = null;
+}
+
+async function openGenerateScanner(targetInputId, onDecodeCallback, scanMode = 'generate') {
   currentGenScanTarget = targetInputId || 'barcodeNumber';
+  currentGenScanMode = scanMode || 'generate';
   genScanCallback = typeof onDecodeCallback === 'function' ? onDecodeCallback : null;
   genLastDecoded = '';
   genLastDecodedTime = 0;
   genTorchActive = false;
   $('#genTorchBtn i').attr('class', 'bi bi-lightbulb');
 
-  // Resume Web Audio if suspended
-  getPreloadAudioContext();
+  // Stop any other active camera stream first so mobile devices never block concurrent getUserMedia
+  stopGenerateCameraTracksOnly();
+  if (typeof preloadScanning !== 'undefined' && preloadScanning && typeof stopPreloadCamera === 'function') {
+    stopPreloadCamera();
+  }
+  if (typeof outageScanning !== 'undefined' && outageScanning && typeof stopOutageCamera === 'function') {
+    stopOutageCamera();
+  }
 
-  // Slide down inline camera
-  $('#generateScannerInline').slideDown(180, function() {
-    const el = document.getElementById('generateScannerInline');
-    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  });
+  // Resume Web Audio if suspended
+  try { getPreloadAudioContext(); } catch (e) {}
+
+  // Show root-level CameraScannerModal (#generateScannerModal) over any active tab
+  const modalEl = document.getElementById('generateScannerModal');
+  if (modalEl) {
+    modalEl.setAttribute('data-scan-mode', currentGenScanMode);
+    if (!genModalBound) {
+      genModalBound = true;
+      modalEl.addEventListener('hidden.bs.modal', function () {
+        stopGenerateCameraTracksOnly();
+      });
+    }
+    if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+      bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    }
+  } else {
+    $('#generateScannerInline').slideDown(180);
+  }
 
   const video = document.getElementById('generateVideo');
   const statusSpan = $('#generateScannerStatus');
@@ -7329,10 +7387,11 @@ async function openGenerateScanner(targetInputId, onDecodeCallback) {
       },
       audio: false
     });
-    video.srcObject = genStream;
-    await video.play();
+    if (video) {
+      video.srcObject = genStream;
+      await video.play();
+    }
 
-    // Check torch support
     const track = genStream.getVideoTracks()[0];
     if (track && track.getCapabilities && track.getCapabilities().torch) {
       $('#genTorchBtn').show();
@@ -7345,15 +7404,20 @@ async function openGenerateScanner(targetInputId, onDecodeCallback) {
     return;
   }
 
-  // Multi-symbology decoder setup: QR, Code 128, DataMatrix, PDF417, Aztec, Code 39, Code 93, EAN 13, UPC A
+  // Multi-symbology decoder setup with safe BarcodeDetector -> ZXing fallback
   const FORMATS = ['code_128', 'code_39', 'code_93', 'ean_13', 'upc_a', 'qr_code', 'pdf417', 'data_matrix', 'aztec'];
+  genDetector = null;
+  genZxingReader = null;
+
   if ('BarcodeDetector' in window) {
     try {
       genDetector = new BarcodeDetector({ formats: FORMATS });
     } catch (e) {
-      genDetector = new BarcodeDetector();
+      try { genDetector = new BarcodeDetector(); } catch (e2) { genDetector = null; }
     }
-  } else if (typeof ZXing !== 'undefined') {
+  }
+
+  if (!genDetector && typeof ZXing !== 'undefined') {
     try {
       genZxingReader = new ZXing.BrowserMultiFormatReader();
     } catch (e) {
@@ -7362,10 +7426,12 @@ async function openGenerateScanner(targetInputId, onDecodeCallback) {
   }
 
   genScanning = true;
-  statusSpan.text('Point lens at 1D Barcode or 2D QR Code...');
+  statusSpan.text('Point lens at 1D Barcode or 2D QR / PDF417...');
 
-  if (genZxingReader) {
-    genZxingReader.decodeFromVideoElement(video, (result, err) => {
+  if (genDetector) {
+    loopGenerateCamera();
+  } else if (genZxingReader && video) {
+    genZxingReader.decodeFromVideoElement(video, (result) => {
       if (!genScanning) return;
       if (result && result.getText()) {
         const text = result.getText();
@@ -7378,7 +7444,7 @@ async function openGenerateScanner(targetInputId, onDecodeCallback) {
       }
     });
   } else {
-    loopGenerateCamera();
+    statusSpan.text('No barcode decoder available in this browser.');
   }
 }
 
@@ -7406,17 +7472,12 @@ async function loopGenerateCamera() {
 }
 
 function closeGenerateScanner() {
-  genScanning = false;
-  if (genZxingReader) {
-    try { genZxingReader.reset(); } catch (e) {}
-    genZxingReader = null;
+  stopGenerateCameraTracksOnly();
+  const modalEl = document.getElementById('generateScannerModal');
+  if (modalEl && typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+    const inst = bootstrap.Modal.getInstance(modalEl);
+    if (inst) inst.hide();
   }
-  if (genStream) {
-    genStream.getTracks().forEach(t => t.stop());
-    genStream = null;
-  }
-  const video = document.getElementById('generateVideo');
-  if (video) video.srcObject = null;
   $('#generateScannerInline').slideUp(180);
 }
 
@@ -7472,6 +7533,7 @@ function handleGenerateScanResult(rawCode, format) {
   }
 
   // Cross-reference against active loaded manifest
+  let matchedStopSeq = '';
   if (preloadSession && Array.isArray(preloadSession.packages) && trackingClean) {
     const match = preloadSession.packages.find(p =>
       String(p.barcode || '').toUpperCase().trim() === trackingClean.toUpperCase()
@@ -7479,8 +7541,10 @@ function handleGenerateScanResult(rawCode, format) {
     if (match) {
       parsedStreet = match.addressLine1 || match.normalizedStreet || match.cardAddress || parsedStreet;
       if (match.recipient && !parsedClient) parsedClient = match.recipient;
-      if (match.seq && match.seq !== '?') {
-        parsedStopLabel = 'Stop #' + match.seq + (parsedClient ? ' · ' + parsedClient : '');
+      const stopSeq = match.rawSeqLabel || match.seq;
+      if (stopSeq && stopSeq !== '?') {
+        matchedStopSeq = String(stopSeq);
+        parsedStopLabel = 'Stop #' + matchedStopSeq + (parsedClient ? ' · ' + parsedClient : '');
       }
     }
   }
@@ -7491,11 +7555,18 @@ function handleGenerateScanResult(rawCode, format) {
   $('#generateStopLabelHidden').val(parsedStopLabel);
   $('#generateClientNameHidden').val(parsedClient);
 
+  if (matchedStopSeq) {
+    $('#generateManifestMatchHint').text('Stop #' + matchedStopSeq + ' Matched').removeClass('d-none');
+  } else {
+    $('#generateManifestMatchHint').addClass('d-none');
+  }
+
   if (genScanCallback) {
     const cb = genScanCallback;
     genScanCallback = null;
-    try { cb(trackingClean, { street: parsedStreet, client: parsedClient, stopLabel: parsedStopLabel, raw: rawTrimmed }); } catch (e) {}
+    try { cb(trackingClean, { street: parsedStreet, client: parsedClient, stopLabel: parsedStopLabel, combinedLabel, raw: rawTrimmed }); } catch (e) {}
   }
+  updateExportModal();
 
   // 4. Auto-detect 2D vs 1D Symbology
   const fmtLower = String(format || '').toLowerCase();
@@ -7540,6 +7611,33 @@ function renderZoneFilterChips() {
     html += '<button type="button" class="zone-filter-chip ' + (isUnActive ? 'active' : '') + '" onclick="toggleZoneFilterChip(\'unassigned\')">Unassigned <span class="zone-driver-tag">(' + unassignedCount + ')</span></button>';
   }
   strip.html(html);
+  strip.css('display', 'flex');
+}
+
+function copyPackageBarcode(barcode) {
+  const val = String(barcode || '').trim();
+  if (!val) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(val).then(() => {
+      showToast('Copied: ' + val, 'ok');
+    }).catch(() => fallbackCopyText(val));
+  } else {
+    fallbackCopyText(val);
+  }
+}
+
+function fallbackCopyText(val) {
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = val;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+    showToast('Copied: ' + val, 'ok');
+  } catch (e) {}
 }
 
 function toggleZoneFilterChip(zoneId) {
