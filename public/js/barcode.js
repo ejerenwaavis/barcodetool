@@ -44,58 +44,66 @@ window.onload = (event) => {
   $('#delimeterText').focus(function() {
     $(this).removeClass('collapsed');
   });
-  checkAndTrack();
   initPreloadScan();
   initConsoleNavigation();
   initOutageSession();
+  initGenerateTabV2();
 };
 
 function switchGenerateMode(mode) {
-  if (mode === 'qr') {
+  genActiveFormat = mode === 'qr' ? 'qr' : 'barcode';
+  if (genActiveFormat === 'qr') {
     $('#genSubtabBarcode').removeClass('active');
     $('#genSubtabQr').addClass('active');
+    $('#genSheetFormatHeading').text('QR Code');
+    $('#qrSettingsBtn').show();
     $('#generateBarcodeMode').hide();
     $('#generateQrMode').show();
 
-    // Smart-sync: Pre-fill QR input from barcode input if empty
     const barcodeVal = ($('#barcodeNumber').val() || '').trim();
     const qrVal = ($('#qrInput').val() || '').trim();
     if (barcodeVal && !qrVal) {
       $('#qrInput').val(barcodeVal);
-      generateQrCode();
     }
-    setTimeout(() => $('#qrInput').focus(), 100);
+    generateQrCode();
   } else {
     $('#genSubtabQr').removeClass('active');
     $('#genSubtabBarcode').addClass('active');
+    $('#genSheetFormatHeading').text('Code 128 Barcode');
+    $('#qrSettingsBtn').hide();
+    $('#qrSettingsPanel').hide();
     $('#generateQrMode').hide();
     $('#generateBarcodeMode').show();
 
-    // Smart-sync: Pre-fill barcode input from QR input if empty
     const barcodeVal = ($('#barcodeNumber').val() || '').trim();
     const qrVal = ($('#qrInput').val() || '').trim();
     if (qrVal && !barcodeVal) {
-      $('#barcodeNumber').val(qrVal);
-      render();
+      $('#barcodeNumber').val(qrVal.toUpperCase());
     }
-    setTimeout(() => $('#barcodeNumber').focus(), 100);
+    render();
   }
+  syncGenHeroCardText();
 }
 
 function switchToGenerateMode(mode) {
+  setGenCaptureMode(mode === 'qr' ? 'qr' : 'barcode');
   switchToTab('generate');
-  switchGenerateMode(mode);
+  if (genSheetOpen) {
+    switchGenerateMode(mode);
+  }
 }
 
 function switchToTab(tabId) {
   if (!tabId) return;
-  if (typeof genScanning !== 'undefined' && genScanning && !tabId.includes('generate')) {
-    closeGenerateScanner();
+  const cleanId = tabId.replace('-tab', '');
+
+  if (cleanId !== 'generate' && cleanId !== 'qrcode') {
+    if (typeof stopGenLiveCamera === 'function') stopGenLiveCamera();
+    if (typeof genScanning !== 'undefined' && genScanning) closeGenerateScanner();
   }
   if (typeof outageScanning !== 'undefined' && outageScanning && !tabId.includes('preload-scan')) {
     stopOutageCamera();
   }
-  const cleanId = tabId.replace('-tab', '');
 
   if (cleanId === 'qrcode') {
     switchToGenerateMode('qr');
@@ -123,6 +131,16 @@ function switchToTab(tabId) {
   const mainEl = document.querySelector('.main');
   if (mainEl) {
     mainEl.scrollTop = 0;
+  }
+
+  // 4. Manage Generate Tab Live Capture viewfinder lifecycle
+  if (cleanId === 'generate') {
+    if (typeof preloadScanning !== 'undefined' && preloadScanning && typeof stopPreloadCamera === 'function') {
+      stopPreloadCamera();
+    }
+    if (!genSheetOpen && typeof startGenLiveCamera === 'function') {
+      startGenLiveCamera();
+    }
   }
 }
 
@@ -228,15 +246,29 @@ function render(){
       $("#trackPackageBtn").addClass("disabled");
     }
 
-    const meta = getGenerateLabelMeta(text);
-    compositeBarcodeLabelCanvas('barcode', text, meta);
+    const barcodeCanvas = document.getElementById('barcode');
+    if (barcodeCanvas && typeof JsBarcode !== 'undefined') {
+      try {
+        JsBarcode(barcodeCanvas, text, {
+          format: 'CODE128',
+          width: text.length > 18 ? 1.65 : 2.1,
+          height: 86,
+          marginTop: 8,
+          marginBottom: 8,
+          marginLeft: 16,
+          marginRight: 16,
+          background: '#FFFFFF',
+          lineColor: '#000000',
+          displayValue: false
+        });
+      } catch (e) {}
+    }
+    syncGenHeroCardText();
 
-    if (text.length > 6 && !meta.streetClient) {
+    if (text.length > 6) {
       findBrand(text).then((brand) => {
         if (brand && brand !== "-- Server Error --") {
           $("#barcodeBrand").val(brand);
-          const refreshedMeta = getGenerateLabelMeta(text);
-          compositeBarcodeLabelCanvas('barcode', text, refreshedMeta);
         }
       }).catch(() => {});
     }
@@ -585,41 +617,49 @@ function setTrackingImage(evt) {
 }
 
 function trackPackage() {
-  let tracking = $("#barcodeNumber").val().trim();
-  if(tracking.length > 10){
-    getTrackingnInfo(tracking).then(function (details) {
-      if(details != 404){
-        console.log(details);
-        let detailsHtml = "";
-        details.forEach(detail => {  
-          detailsHtml = detailsHtml + '<a class="list-group-item list-group-item-action" aria-current="true">'+
-            '<div class="d-flex w-100 justify-content-between">'+
-              '<h6 class="mb-1">'+ detail.EventType +'</h6>'+
-              '<small>'+ new Date(detail.DateTime).toLocaleString() +'</small>'+
-            '</div>';
-          text = "";
-          if(detail.Signature){
-            text = '<p class="mb-1">'+detail.EventLongText+'. | '+ (detail.Location) +': ' + (detail.Signature)+' <span><i onclick="setTrackingImage(this)" data-bs-toggle="modal"'+
-                'data-bs-target="#trackingPictureModal" imgURL="'+detail.SignatureImagePath+'" class="bi bi-camera"></i></span>.</p>';
-          }else if(detail.PhotoPath){
-            text = '<p class="mb-1">'+detail.EventLongText+'. | '+ (detail.Location) +' <span><i onclick="setTrackingImage(this)" data-bs-toggle="modal"'+
-                'data-bs-target="#trackingPictureModal" imgURL="'+detail.PhotoPath+'" class="bi bi-camera"></i></span>.</p>';
-          }else{
-            text = '<p class="mb-1">'+detail.EventLongText+'.</p>';
-          }
-          detailsHtml = detailsHtml + text;
-          
-          // '<p class="mb-1">'+detail.EventLongText+'. | '+ (detail.Location?detail.Location +': ' : '') +'  '(detail.Signature? detail.Signature : '') + ' ' + (detail.SignatureImagePath+ '' : (detail.photo) )+' <span><i class="bi bi-camera"></i></span>.</p>'+
-            
-          detailsHtml = detailsHtml +'<small>'+detail.City +', '+detail.State+', '+detail.PostalCode+'</small>'+
-          '</a>';
-        });
-        $("#trackingDetails").html(detailsHtml);
-      }else{
-        console.log("Didnt find Shit");
-      }
-    })
+  const tracking = ($("#barcodeNumber").val() || $("#qrInput").val() || '').trim();
+  const listEl = $("#trackingDetails");
+  if (!tracking || tracking.length <= 6) {
+    listEl.html('<div class="p-3 text-center text-muted small">Enter a valid carrier tracking number to fetch tracking events.</div>');
+    $('#genTrackingCountBadge').addClass('d-none');
+    return;
   }
+
+  listEl.html('<div class="p-3 text-center text-muted small"><span class="spinner-border spinner-border-sm me-2"></span>Fetching carrier tracking events...</div>');
+
+  getTrackingnInfo(tracking).then(function (details) {
+    if (Array.isArray(details) && details.length > 0) {
+      let detailsHtml = "";
+      details.forEach(detail => {
+        detailsHtml += '<div class="list-group-item py-2.5 px-3">' +
+          '<div class="d-flex w-100 justify-content-between align-items-center mb-1">' +
+            '<strong style="font-size:13px; color:#0f172a;">' + escapeHtml(detail.EventType || 'Event') + '</strong>' +
+            '<small class="text-muted" style="font-size:11px;">' + (detail.DateTime ? new Date(detail.DateTime).toLocaleString() : '') + '</small>' +
+          '</div>';
+        if (detail.Signature) {
+          detailsHtml += '<p class="mb-1 small text-secondary">' + escapeHtml(detail.EventLongText || '') + ' | ' + escapeHtml(detail.Location || '') + ': ' + escapeHtml(detail.Signature) +
+            ' <i onclick="setTrackingImage(this)" data-bs-toggle="modal" data-bs-target="#trackingPictureModal" imgURL="' + escapeHtml(detail.SignatureImagePath || '') + '" class="bi bi-camera ms-1" style="cursor:pointer; color:#f97316;"></i></p>';
+        } else if (detail.PhotoPath) {
+          detailsHtml += '<p class="mb-1 small text-secondary">' + escapeHtml(detail.EventLongText || '') + ' | ' + escapeHtml(detail.Location || '') +
+            ' <i onclick="setTrackingImage(this)" data-bs-toggle="modal" data-bs-target="#trackingPictureModal" imgURL="' + escapeHtml(detail.PhotoPath) + '" class="bi bi-camera ms-1" style="cursor:pointer; color:#f97316;"></i></p>';
+        } else if (detail.EventLongText) {
+          detailsHtml += '<p class="mb-1 small text-secondary">' + escapeHtml(detail.EventLongText) + '</p>';
+        }
+        const locParts = [detail.City, detail.State, detail.PostalCode].filter(Boolean).join(', ');
+        if (locParts) {
+          detailsHtml += '<small class="text-muted" style="font-size:11px;">' + escapeHtml(locParts) + '</small>';
+        }
+        detailsHtml += '</div>';
+      });
+      listEl.html(detailsHtml);
+      $('#genTrackingCountBadge').text(details.length).removeClass('d-none');
+    } else {
+      listEl.html('<div class="p-3 text-center text-muted small">No carrier tracking events reported yet for <span class="mono fw-semibold">' + escapeHtml(tracking) + '</span>.</div>');
+      $('#genTrackingCountBadge').addClass('d-none');
+    }
+  }).catch(() => {
+    listEl.html('<div class="p-3 text-center text-muted small">Unable to reach carrier tracking service right now.</div>');
+  });
 }
 
 function getTrackingnInfo(trackingNumber){
@@ -710,31 +750,29 @@ const debouncedGenerateQr = debounce(generateQrCode, 200);
 $("#qrInput, #qrColorDark, #qrColorLight, #qrCorrection, #qrMargin").on("input change", debouncedGenerateQr);
 
 function generateQrCode() {
-  const text = $("#qrInput").val().trim();
+  const text = ($("#qrInput").val() || $("#barcodeNumber").val() || '').trim();
   const canvas = document.getElementById("qrCanvas");
-  
-  if (text) {
+
+  if (text && canvas) {
     $("#qrPrintArea").show();
-    $("#exportQrBtn").removeClass("disabled");
-    
     if (typeof QRCode !== 'undefined') {
       QRCode.toCanvas(canvas, text, {
-        width: 300,
+        width: 205,
         margin: parseInt($("#qrMargin").val()) || 2,
         color: {
-          dark: $("#qrColorDark").val(),
-          light: $("#qrColorLight").val()
+          dark: $("#qrColorDark").val() || '#000000',
+          light: $("#qrColorLight").val() || '#ffffff'
         },
-        errorCorrectionLevel: $("#qrCorrection").val()
+        errorCorrectionLevel: $("#qrCorrection").val() || 'M'
       }, function (error) {
         if (error) console.error(error);
       });
     } else {
       showToast("QR Code library not loaded", "err");
     }
+    syncGenHeroCardText();
   } else {
     $("#qrPrintArea").hide();
-    $("#exportQrBtn").addClass("disabled");
   }
 }
 
@@ -5589,6 +5627,7 @@ let currentCropPercent = 50;
 let detectedBarcodeCandidates = [];
 
 function openSlimOcrReader(targetInputId) {
+  if (typeof stopGenLiveCamera === 'function') stopGenLiveCamera();
   currentOcrTargetId = targetInputId || 'barcodeNumber';
   detectedBarcodeCandidates = [];
 
@@ -6098,13 +6137,20 @@ function applyOcrResult() {
     return;
   }
 
+  closeSlimOcrReader();
+
+  if (['barcodeNumber', 'qrInput', 'genManualInput'].includes(currentOcrTargetId) && typeof openGenManagementSheet === 'function') {
+    const fmt = currentOcrTargetId === 'qrInput' ? 'qr' : (genSheetOpen ? genActiveFormat : genCaptureMode);
+    openGenManagementSheet(val, fmt);
+    showToast('OCR Captured: ' + val, 'ok');
+    return;
+  }
+
   const targetInput = $('#' + currentOcrTargetId);
   if (targetInput.length) {
     targetInput.val(val).trigger('input');
     showToast('Inserted ' + val, 'ok');
   }
-
-  closeSlimOcrReader();
 }
 
 /* ==========================================================================
@@ -7823,3 +7869,567 @@ function confirmAssignStreetToZone(zoneId) {
     if (inst) inst.hide();
   }
 }
+
+
+/* ==========================================================================
+   Generate Tab v2 — Two-State Live Capture + Slide-Up Barcode Management Sheet
+   ========================================================================== */
+
+let genCaptureMode = 'barcode'; // 'barcode' | 'qr'
+let genActiveFormat = 'barcode'; // 'barcode' | 'qr'
+let genSheetOpen = false;
+let genLiveScanning = false;
+let genLiveStream = null;
+let genLiveDetector = null;
+let genLiveZxing = null;
+let genLiveTorchOn = false;
+let genLiveLastCode = '';
+let genLiveLastTime = 0;
+let genTrackingExpanded = false;
+let genTrackingFetchedFor = '';
+
+function initGenerateTabV2() {
+  // Resume live viewfinder if OCR modal is dismissed without opening State 2
+  const ocrModalEl = document.getElementById('ocrReaderModal');
+  if (ocrModalEl) {
+    ocrModalEl.addEventListener('hidden.bs.modal', function () {
+      const genPane = document.getElementById('generate');
+      if (genPane && genPane.classList.contains('active') && !genSheetOpen) {
+        startGenLiveCamera();
+      }
+    });
+  }
+
+  // Pause/resume camera cleanly on phone screen lock / backgrounding
+  document.addEventListener('visibilitychange', function () {
+    const genPane = document.getElementById('generate');
+    const onGenTab = genPane && genPane.classList.contains('active');
+    if (document.hidden) {
+      stopGenLiveCamera();
+    } else if (onGenTab && !genSheetOpen) {
+      startGenLiveCamera();
+    }
+  });
+
+  // Check URL pre-filled ?tracking=... or initial active Generate tab
+  const initialTracking = ($('#barcodeNumber').val() || '').trim();
+  const genPane = document.getElementById('generate');
+  const isGenActive = genPane && genPane.classList.contains('active');
+
+  if (initialTracking && initialTracking.length > 0) {
+    openGenManagementSheet(initialTracking, 'barcode', !isGenActive);
+  } else if (isGenActive) {
+    startGenLiveCamera();
+  }
+}
+
+function setGenCaptureMode(mode) {
+  genCaptureMode = mode === 'qr' ? 'qr' : 'barcode';
+  $('#genCapModeBarcode').toggleClass('active', genCaptureMode === 'barcode');
+  $('#genCapModeQr').toggleClass('active', genCaptureMode === 'qr');
+  $('#genLiveHelperTitle').text(genCaptureMode === 'qr' ? 'Scan a QR code' : 'Scan a barcode');
+  $('#genLiveHelperSub').text(
+    genCaptureMode === 'qr'
+      ? 'Point your camera at a QR / 2D code or enter text manually'
+      : 'Point your camera at the barcode or enter manually'
+  );
+}
+
+async function startGenLiveCamera() {
+  if (genLiveScanning || genSheetOpen) return;
+  const genPane = document.getElementById('generate');
+  if (!genPane || !genPane.classList.contains('active')) return;
+
+  const video = document.getElementById('genLiveVideo');
+  if (!video) return;
+
+  // Ensure exclusive camera access
+  if (typeof preloadScanning !== 'undefined' && preloadScanning && typeof stopPreloadCamera === 'function') {
+    stopPreloadCamera();
+  }
+  if (typeof outageScanning !== 'undefined' && outageScanning && typeof stopOutageCamera === 'function') {
+    stopOutageCamera();
+  }
+  stopGenLiveCamera();
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    $('#genLiveHelperSub').text('Camera unavailable on this browser — tap Enter Manually below');
+    return;
+  }
+
+  try {
+    genLiveStream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1280 },
+        height: { ideal: 720 }
+      },
+      audio: false
+    });
+    // Guard against tab switch while awaiting permission
+    if (genSheetOpen || !genPane.classList.contains('active')) {
+      genLiveStream.getTracks().forEach(t => t.stop());
+      genLiveStream = null;
+      return;
+    }
+    video.srcObject = genLiveStream;
+    await video.play();
+
+    const track = genLiveStream.getVideoTracks()[0];
+    if (track && track.getCapabilities && track.getCapabilities().torch) {
+      $('#genLiveTorchBtn').show();
+    } else {
+      $('#genLiveTorchBtn').hide();
+    }
+  } catch (err) {
+    $('#genLiveHelperSub').text('Tap viewfinder to allow camera or use Enter Manually below');
+    return;
+  }
+
+  const FORMATS = ['code_128', 'code_39', 'code_93', 'ean_13', 'upc_a', 'qr_code', 'pdf417', 'data_matrix', 'aztec'];
+  genLiveDetector = null;
+  genLiveZxing = null;
+
+  if ('BarcodeDetector' in window) {
+    try {
+      genLiveDetector = new BarcodeDetector({ formats: FORMATS });
+    } catch (e) {
+      try { genLiveDetector = new BarcodeDetector(); } catch (e2) { genLiveDetector = null; }
+    }
+  }
+
+  if (!genLiveDetector && typeof ZXing !== 'undefined') {
+    try {
+      genLiveZxing = new ZXing.BrowserMultiFormatReader();
+    } catch (e) {}
+  }
+
+  genLiveScanning = true;
+  genLiveTorchOn = false;
+  $('#genLiveTorchBtn i').attr('class', 'bi bi-lightbulb');
+
+  if (genLiveDetector) {
+    loopGenLiveCamera();
+  } else if (genLiveZxing) {
+    genLiveZxing.decodeFromVideoElement(video, (result) => {
+      if (!genLiveScanning || genSheetOpen) return;
+      if (result && result.getText()) {
+        let fmt = '';
+        try {
+          const rf = result.getBarcodeFormat();
+          fmt = (rf !== undefined && rf !== null) ? String(rf) : '';
+        } catch (e) {}
+        onGenLiveDecoded(result.getText(), fmt);
+      }
+    });
+  }
+}
+
+async function loopGenLiveCamera() {
+  if (!genLiveScanning || genSheetOpen) return;
+  const video = document.getElementById('genLiveVideo');
+  if (genLiveDetector && video && video.readyState >= 2) {
+    try {
+      const codes = await genLiveDetector.detect(video);
+      if (codes && codes.length) {
+        for (const c of codes) {
+          if (c.rawValue) {
+            onGenLiveDecoded(c.rawValue, c.format || '');
+            return;
+          }
+        }
+      }
+    } catch (e) {}
+  }
+  if (genLiveScanning && !genSheetOpen) {
+    requestAnimationFrame(loopGenLiveCamera);
+  }
+}
+
+function stopGenLiveCamera() {
+  genLiveScanning = false;
+  if (genLiveZxing) {
+    try { genLiveZxing.reset(); } catch (e) {}
+    genLiveZxing = null;
+  }
+  if (genLiveStream) {
+    try { genLiveStream.getTracks().forEach(t => t.stop()); } catch (e) {}
+    genLiveStream = null;
+  }
+  const video = document.getElementById('genLiveVideo');
+  if (video) video.srcObject = null;
+  $('#genLiveTorchBtn').hide();
+}
+
+function retryGenLiveCameraIfIdle() {
+  if (!genLiveScanning && !genSheetOpen) {
+    startGenLiveCamera();
+  }
+}
+
+async function toggleGenLiveTorch() {
+  if (!genLiveStream) return;
+  const track = genLiveStream.getVideoTracks()[0];
+  if (!track) return;
+  try {
+    const caps = track.getCapabilities ? track.getCapabilities() : {};
+    if (caps.torch) {
+      genLiveTorchOn = !genLiveTorchOn;
+      await track.applyConstraints({ advanced: [{ torch: genLiveTorchOn }] });
+      $('#genLiveTorchBtn i').attr('class', genLiveTorchOn ? 'bi bi-lightbulb-fill text-warning' : 'bi bi-lightbulb');
+    }
+  } catch (e) {}
+}
+
+function onGenLiveDecoded(rawCode, format) {
+  if (!rawCode || !genLiveScanning) return;
+  const now = Date.now();
+  if (rawCode === genLiveLastCode && (now - genLiveLastTime) < 1800) return;
+  genLiveLastCode = rawCode;
+  genLiveLastTime = now;
+
+  try { playPreloadAudio('success'); } catch (e) {}
+  if (navigator.vibrate) {
+    try { navigator.vibrate([50]); } catch (e) {}
+  }
+
+  const fmtLower = String(format || '').toLowerCase();
+  const rawTrimmed = String(rawCode).trim();
+  const isQrUrl = rawTrimmed.startsWith('http://') || rawTrimmed.startsWith('https://');
+  const targetMode = (genCaptureMode === 'qr' || isQrUrl || (fmtLower.includes('qr') && genCaptureMode === 'qr'))
+    ? 'qr'
+    : 'barcode';
+
+  openGenManagementSheet(rawTrimmed, targetMode);
+}
+
+function toggleGenManualEntry() {
+  const drawer = $('#genManualExpandWrap');
+  const chev = $('#genManualChevron');
+  if (drawer.is(':visible')) {
+    drawer.slideUp(160);
+    chev.removeClass('is-open');
+  } else {
+    drawer.slideDown(160, function () {
+      $('#genManualInput').focus();
+    });
+    chev.addClass('is-open');
+  }
+}
+
+function submitGenManualEntry() {
+  const rawVal = ($('#genManualInput').val() || '').trim();
+  if (!rawVal) {
+    showToast('Enter a barcode or text first', 'warn');
+    $('#genManualInput').focus();
+    return;
+  }
+  $('#genManualInput').val('');
+  $('#genManualExpandWrap').hide();
+  $('#genManualChevron').removeClass('is-open');
+  openGenManagementSheet(rawVal, genCaptureMode);
+}
+
+function enrichGenerateStopInfo(rawInput) {
+  const rawTrimmed = String(rawInput || '').trim();
+  let trackingClean = rawTrimmed;
+  let streetAddr = '';
+  let clientName = '';
+
+  if (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.parseShippingBarcodePayload) {
+    const parsed = StreetNormalizer.parseShippingBarcodePayload(rawTrimmed);
+    if (parsed && parsed.trackingBarcode) trackingClean = parsed.trackingBarcode.trim();
+    if (parsed && parsed.streetAddress) streetAddr = parsed.streetAddress.trim();
+    if (parsed && parsed.clientName) clientName = parsed.clientName.trim();
+  } else if (typeof parseOutagePayload === 'function') {
+    const parsed = parseOutagePayload(rawTrimmed);
+    if (parsed && parsed.barcode) trackingClean = parsed.barcode.trim();
+    if (parsed && parsed.address) streetAddr = parsed.address.trim();
+    if (parsed && parsed.recipient) clientName = parsed.recipient.trim();
+  }
+
+  let matched = false;
+  let stopSeq = '';
+  if (preloadSession && Array.isArray(preloadSession.packages) && trackingClean) {
+    const found = preloadSession.packages.find(p =>
+      String(p.barcode || '').toUpperCase().trim() === trackingClean.toUpperCase()
+    );
+    if (found) {
+      matched = true;
+      streetAddr = (found.addressLine1 || found.normalizedStreet || found.cardAddress || streetAddr || '').trim();
+      if (found.recipient && !clientName) clientName = String(found.recipient).trim();
+      const s = found.rawSeqLabel || found.seq;
+      if (s !== undefined && s !== null && String(s).trim() !== '' && String(s).trim() !== '?') {
+        stopSeq = String(s).trim();
+      }
+    }
+  }
+
+  let subLine = '';
+  if (stopSeq && clientName) {
+    subLine = 'Stop #' + stopSeq + ' - ' + clientName;
+  } else if (stopSeq) {
+    subLine = 'Stop #' + stopSeq;
+  } else if (clientName) {
+    subLine = clientName;
+  }
+
+  return {
+    raw: rawTrimmed,
+    trackingClean: trackingClean || rawTrimmed,
+    streetAddr: streetAddr ? streetAddr.toUpperCase() : '',
+    clientName,
+    stopSeq,
+    matched,
+    subLine
+  };
+}
+
+function openGenManagementSheet(rawValue, preferredFormat = 'barcode', skipCameraStop = false) {
+  if (!rawValue) return;
+  if (!skipCameraStop) stopGenLiveCamera();
+
+  const info = enrichGenerateStopInfo(rawValue);
+  const upperTracking = info.trackingClean.toUpperCase();
+
+  $('#barcodeNumber').val(upperTracking);
+  $('#qrInput').val(preferredFormat === 'qr' ? info.raw : info.trackingClean);
+  $('#generateStreetClientLabel').val(info.streetAddr);
+  $('#generateStopLabelHidden').val(info.subLine);
+  $('#generateClientNameHidden').val(info.clientName);
+
+  // Update Emerald Green Matched Pill vs Neutral Slate Unmatched Pill
+  const matchPill = $('#generateManifestMatchHint');
+  if (info.matched) {
+    const labelTxt = info.stopSeq ? ('✓ Stop #' + info.stopSeq + ' Matched') : '✓ Manifest Matched';
+    matchPill.text(labelTxt).removeClass('is-unmatched d-none').addClass('is-matched');
+  } else {
+    matchPill.text('Unmatched Stop').removeClass('is-matched d-none').addClass('is-unmatched');
+  }
+
+  // Reset collapsible tracking history state for new barcode
+  genTrackingExpanded = false;
+  genTrackingFetchedFor = '';
+  $('#genTrackingCollapseBody').hide();
+  $('#genTrackingChevron').removeClass('is-open');
+  $('#genTrackingToggleLabel').text('View Events');
+  $('#genTrackingCountBadge').addClass('d-none');
+  $('#trackingDetails').empty();
+
+  genSheetOpen = true;
+  $('#genCaptureState').hide();
+  $('#genManagementSheet').show();
+
+  switchGenerateMode(preferredFormat);
+  updateExportModal();
+}
+
+function closeGenManagementSheet() {
+  genSheetOpen = false;
+  $('#barcodeNumber').val('');
+  $('#qrInput').val('');
+  $('#barcodeBrand').val('');
+  $('#generateStreetClientLabel').val('');
+  $('#generateStopLabelHidden').val('');
+  $('#generateClientNameHidden').val('');
+  $('#trackingDetails').empty();
+  $('#genTrackingCollapseBody').hide();
+  $('#genTrackingChevron').removeClass('is-open');
+  $('#genTrackingToggleLabel').text('View Events');
+  $('#genTrackingCountBadge').addClass('d-none');
+  genTrackingExpanded = false;
+  genTrackingFetchedFor = '';
+
+  $('#genManagementSheet').hide();
+  $('#genCaptureState').show();
+
+  const genPane = document.getElementById('generate');
+  if (genPane && genPane.classList.contains('active')) {
+    startGenLiveCamera();
+  }
+}
+
+function rescanFromGenSheet() {
+  closeGenManagementSheet();
+}
+
+function openGenSheetOcr() {
+  const target = genActiveFormat === 'qr' ? 'qrInput' : 'barcodeNumber';
+  openSlimOcrReader(target);
+}
+
+function copyGenActiveBarcode() {
+  const val = genActiveFormat === 'qr'
+    ? ($('#qrInput').val() || $('#barcodeNumber').val() || '').trim()
+    : ($('#barcodeNumber').val() || $('#qrInput').val() || '').trim();
+  if (!val) return;
+  copyPackageBarcode(val);
+}
+
+function onGenStreetLabelInput() {
+  syncGenHeroCardText();
+  updateExportModal();
+}
+
+function clearGenStreetClientLabel() {
+  $('#generateStreetClientLabel').val('');
+  $('#generateStopLabelHidden').val('');
+  $('#generateClientNameHidden').val('');
+  syncGenHeroCardText();
+  updateExportModal();
+  $('#generateStreetClientLabel').focus();
+}
+
+function syncGenHeroCardText() {
+  const streetVal = ($('#generateStreetClientLabel').val() || '').trim().toUpperCase();
+  const subVal = ($('#generateStopLabelHidden').val() || '').trim();
+  const trackingVal = genActiveFormat === 'qr'
+    ? ($('#barcodeNumber').val() || $('#qrInput').val() || '').trim()
+    : ($('#barcodeNumber').val() || '').toUpperCase().trim();
+
+  if (streetVal) {
+    $('#genHeroLine1').text(streetVal).show();
+  } else {
+    $('#genHeroLine1').text('').hide();
+  }
+
+  if (subVal) {
+    $('#genHeroLine2').text(subVal).show();
+  } else {
+    $('#genHeroLine2').text('').hide();
+  }
+
+  $('#genHeroTrackingText').text(trackingVal);
+}
+
+function trackGenPackageAndExpand() {
+  const tracking = ($('#barcodeNumber').val() || $('#qrInput').val() || '').trim();
+  if (!genTrackingExpanded) {
+    genTrackingExpanded = true;
+    $('#genTrackingCollapseBody').slideDown(180);
+    $('#genTrackingChevron').addClass('is-open');
+    $('#genTrackingToggleLabel').text('Hide Events');
+  }
+  genTrackingFetchedFor = tracking;
+  trackPackage();
+}
+
+function toggleGenTrackingHistory() {
+  const tracking = ($('#barcodeNumber').val() || $('#qrInput').val() || '').trim();
+  if (genTrackingExpanded) {
+    genTrackingExpanded = false;
+    $('#genTrackingCollapseBody').slideUp(160);
+    $('#genTrackingChevron').removeClass('is-open');
+    $('#genTrackingToggleLabel').text('View Events');
+  } else {
+    genTrackingExpanded = true;
+    $('#genTrackingCollapseBody').slideDown(180);
+    $('#genTrackingChevron').addClass('is-open');
+    $('#genTrackingToggleLabel').text('Hide Events');
+    if (tracking && genTrackingFetchedFor !== tracking) {
+      genTrackingFetchedFor = tracking;
+      trackPackage();
+    }
+  }
+}
+
+async function exportGenHeroLabelPng() {
+  const trackingText = ($('#barcodeNumber').val() || $('#qrInput').val() || '').toUpperCase().trim();
+  const qrPayload = ($('#qrInput').val() || trackingText).trim();
+  if (!trackingText && !qrPayload) {
+    showToast('No barcode to export', 'warn');
+    return;
+  }
+
+  const streetLine = ($('#generateStreetClientLabel').val() || '').trim().toUpperCase();
+  const subLine = ($('#generateStopLabelHidden').val() || '').trim();
+
+  // Render crisp 2x High-DPI graphic canvas first
+  const graphicCanvas = document.createElement('canvas');
+  if (genActiveFormat === 'qr' && typeof QRCode !== 'undefined') {
+    await new Promise((resolve) => {
+      QRCode.toCanvas(graphicCanvas, qrPayload, {
+        width: 420,
+        margin: parseInt($('#qrMargin').val()) || 2,
+        color: {
+          dark: $('#qrColorDark').val() || '#000000',
+          light: $('#qrColorLight').val() || '#FFFFFF'
+        },
+        errorCorrectionLevel: $('#qrCorrection').val() || 'M'
+      }, () => resolve());
+    });
+  } else if (typeof JsBarcode !== 'undefined') {
+    JsBarcode(graphicCanvas, trackingText, {
+      format: 'CODE128',
+      width: trackingText.length > 18 ? 3.2 : 4.0,
+      height: 180,
+      marginTop: 12,
+      marginBottom: 12,
+      marginLeft: 32,
+      marginRight: 32,
+      background: '#FFFFFF',
+      lineColor: '#000000',
+      displayValue: false
+    });
+  }
+
+  const padX = 64;
+  const padTop = 48;
+  const padBottom = 46;
+  const line1H = streetLine ? 44 : 0;
+  const line2H = subLine ? 36 : 0;
+  const headerGap = (streetLine || subLine) ? 18 : 0;
+  const bottomTextH = 44;
+
+  const outW = Math.max(graphicCanvas.width + padX * 2, 720);
+  const outH = padTop + line1H + line2H + headerGap + graphicCanvas.height + bottomTextH + padBottom;
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = outW;
+  outCanvas.height = outH;
+  const ctx = outCanvas.getContext('2d');
+
+  // Pure white high-contrast quiet-zone card
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, outW, outH);
+
+  let cursorY = padTop;
+  ctx.textAlign = 'center';
+
+  if (streetLine) {
+    ctx.fillStyle = '#0F172A';
+    ctx.font = '800 33px "IBM Plex Sans", Arial, sans-serif';
+    ctx.fillText(streetLine.slice(0, 44), outW / 2, cursorY + 28);
+    cursorY += line1H;
+  }
+
+  if (subLine) {
+    ctx.fillStyle = '#64748B';
+    ctx.font = '600 24px "IBM Plex Sans", Arial, sans-serif';
+    ctx.fillText(subLine.slice(0, 52), outW / 2, cursorY + 22);
+    cursorY += line2H;
+  }
+
+  cursorY += headerGap;
+  const drawX = Math.round((outW - graphicCanvas.width) / 2);
+  ctx.drawImage(graphicCanvas, drawX, cursorY);
+  cursorY += graphicCanvas.height;
+
+  // Bottom clean monospace tracking string
+  ctx.fillStyle = '#0F172A';
+  ctx.font = '600 27px "IBM Plex Mono", Consolas, monospace';
+  ctx.fillText((trackingText || qrPayload).slice(0, 48), outW / 2, cursorY + 32);
+
+  const dataUrl = outCanvas.toDataURL('image/png');
+  const filename = buildGeneratePngFilename(trackingText || 'QR', streetLine);
+
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+
+  showToast('Exported ' + filename, 'ok');
+}
+

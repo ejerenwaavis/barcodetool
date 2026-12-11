@@ -665,149 +665,238 @@
           </div>
         </div>
 
-        <!-- 2. GENERATE TAB (Unified: Code 128 + QR Code) -->
+        <!-- 2. GENERATE TAB (Two-State Live Capture + Slide-Up Barcode Management Sheet) -->
         <div class="tab-pane fade <%= activeTab === 'generate' ? 'show active' : '' %>" id="generate" role="tabpanel" aria-labelledby="generate-tab" tabindex="0">
-          <div class="panel">
-            
-            <!-- Generation Type Switcher -->
-            <div class="gen-subnav mb-3">
-              <button type="button" class="gen-subtab active" id="genSubtabBarcode" onclick="switchGenerateMode('barcode')">
-                <svg viewBox="0 0 24 24" style="width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;margin-right:6px;vertical-align:-2px;"><rect x="3" y="6" width="2" height="12"/><rect x="7" y="6" width="1" height="12"/><rect x="10" y="3" width="3" height="18"/><rect x="15" y="6" width="2" height="12"/><rect x="19" y="6" width="2" height="12"/></svg>
-                Barcode (Code 128)
+
+          <!-- Hidden legacy state inputs preserved for cross-module compatibility -->
+          <input type="hidden" id="barcodeNumber" value="<%= (tracking ? tracking : '') %>">
+          <input type="hidden" id="qrInput" value="<%= (tracking ? tracking : '') %>">
+          <input type="hidden" id="barcodeBrand" value="">
+          <input type="hidden" id="generateStopLabelHidden" value="">
+          <input type="hidden" id="generateClientNameHidden" value="">
+
+          <!-- ==============================================================
+               STATE 1: MAIN CAPTURE SCREEN (Default View on Generate Tab)
+               ============================================================== -->
+          <div id="genCaptureState" class="gen-v2-capture-shell">
+            <!-- Top Full-Width Segmented Pill: Scan vs QR Code -->
+            <div class="gen-v2-seg" role="tablist" aria-label="Capture format mode">
+              <button type="button" class="gen-v2-seg-btn active" id="genCapModeBarcode" onclick="setGenCaptureMode('barcode')">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="2" height="12"/><rect x="7" y="6" width="1" height="12"/><rect x="10" y="4" width="3" height="16"/><rect x="15" y="6" width="2" height="12"/><rect x="19" y="6" width="2" height="12"/></svg>
+                <span>Scan</span>
               </button>
-              <button type="button" class="gen-subtab" id="genSubtabQr" onclick="switchGenerateMode('qr')">
-                <svg viewBox="0 0 24 24" style="width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;margin-right:6px;vertical-align:-2px;"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="3" height="3"/><rect x="18" y="18" width="3" height="3"/></svg>
-                QR Code (2D)
+              <button type="button" class="gen-v2-seg-btn" id="genCapModeQr" onclick="setGenCaptureMode('qr')">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="3" height="3"/><rect x="18" y="18" width="3" height="3"/></svg>
+                <span>QR Code</span>
               </button>
             </div>
 
-            <!-- MODE A: Code 128 Barcode -->
-            <div id="generateBarcodeMode">
-              <div class="section-label">Code 128 Barcode <span>Single Label</span></div>
-              <div class="d-flex gap-2 mb-2">
-                <div class="scan-input-wrap has-dual-actions flex-grow-1">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3"/><rect x="9" y="9" width="6" height="6"/></svg>
-                  <input type="text" id="barcodeNumber" style="text-transform:uppercase" class="scan-input mono" value="<%= (tracking ? tracking : '') %>" placeholder="Start typing tracking number..." aria-label="tracking">
-                  <div class="scan-input-actions">
-                    <button type="button" class="gen-action-btn btn-scan" onclick="openGenerateScanner('barcodeNumber', window.handleGenerateTabBarcodeCallback, 'generate')" title="Camera Scan Barcode / QR (Fast Regenerate)">
-                      <i class="bi bi-upc-scan"></i>
-                      <span>Scan</span>
-                    </button>
-                    <button type="button" class="gen-action-btn btn-ocr" onclick="openSlimOcrReader('barcodeNumber')" title="Camera Text / Numbers OCR">
-                      <i class="bi bi-camera"></i>
-                      <span>OCR</span>
-                    </button>
-                  </div>
-                </div>
-                <button onclick="trackPackage()" id="trackPackageBtn" class="btn primary disabled" style="flex:0 0 auto; padding:10px 18px;">Track</button>
-              </div>
-              <div class="mb-2.5">
-                <div class="d-flex justify-content-between align-items-center mb-1">
-                  <label class="small fw-bold text-muted mb-0" for="generateStreetClientLabel" style="font-size:11px;">
-                    Street / Client Label <span class="fw-normal">(Imprinted on Image &amp; Filename)</span>
-                  </label>
-                  <span id="generateManifestMatchHint" class="badge bg-success-subtle text-success border border-success-subtle d-none" style="font-size:10px;">Matched Manifest</span>
-                </div>
-                <div class="input-group input-group-sm">
-                  <span class="input-group-text bg-white px-2"><i class="bi bi-geo-alt text-primary"></i></span>
-                  <input type="text" id="generateStreetClientLabel" class="form-control fw-semibold px-2" style="font-size:13px; min-width:0;" placeholder="e.g. 1488 OAKWOOD DR" oninput="$('#generateManifestMatchHint').addClass('d-none'); render(); updateExportModal();">
-                  <button type="button" class="btn btn-outline-secondary px-2" onclick="$('#generateStreetClientLabel').val(''); $('#generateStopLabelHidden').val(''); $('#generateClientNameHidden').val(''); $('#generateManifestMatchHint').addClass('d-none'); render(); updateExportModal();" title="Clear label">
-                    <i class="bi bi-x"></i>
-                  </button>
-                </div>
-                <input type="hidden" id="generateStopLabelHidden" value="">
-                <input type="hidden" id="generateClientNameHidden" value="">
-              </div>
-              <input disabled type="text" id="barcodeBrand" style="text-transform:uppercase" class="d-none d-print-none form-control" placeholder="Brand Name">
+            <!-- Large Uncluttered Live Camera Viewfinder -->
+            <div class="gen-v2-viewfinder" id="genLiveViewfinder" onclick="retryGenLiveCameraIfIdle()">
+              <video id="genLiveVideo" playsinline autoplay muted></video>
 
-              <div class="text-center d-print-none mt-3" id="printArea" style="display: none; background:#FFFFFF; border:2px solid var(--line); border-radius:14px; padding:22px 18px; box-shadow:0 4px 16px rgba(0,0,0,0.06);">
-                <canvas class="pb-2 pt-0" id="barcode" style="max-width:100%;"></canvas>
-              </div>
+              <!-- Subtle Corner Brackets -->
+              <div class="gen-v2-corner tl"></div>
+              <div class="gen-v2-corner tr"></div>
+              <div class="gen-v2-corner bl"></div>
+              <div class="gen-v2-corner br"></div>
 
-              <div class="text-center mt-3 d-print-none">
-                <button class="btn ghost disabled w-100" id="printButton" data-bs-toggle="modal" data-bs-target="#printModal" onclick="clearNameField()">Export Barcode</button>
+              <!-- Optional Torch Button (shown only if device camera supports torch) -->
+              <button type="button" class="gen-v2-torch-btn" id="genLiveTorchBtn" onclick="event.stopPropagation(); toggleGenLiveTorch();" title="Toggle Flashlight" style="display:none;">
+                <i class="bi bi-lightbulb"></i>
+              </button>
+
+              <!-- Centered Helper Prompt -->
+              <div class="gen-v2-vf-center" id="genLiveHelperOverlay">
+                <div class="gen-v2-vf-icon">
+                  <svg viewBox="0 0 24 24" width="42" height="42" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 8V6a2 2 0 0 1 2-2h2"/>
+                    <path d="M16 4h2a2 2 0 0 1 2 2v2"/>
+                    <path d="M20 16v2a2 2 0 0 1-2 2h-2"/>
+                    <path d="M8 20H6a2 2 0 0 1-2-2v-2"/>
+                    <line x1="8" y1="12" x2="16" y2="12"/>
+                  </svg>
+                </div>
+                <div class="gen-v2-vf-title" id="genLiveHelperTitle">Scan a barcode</div>
+                <div class="gen-v2-vf-sub" id="genLiveHelperSub">Point your camera at the barcode or enter manually</div>
               </div>
             </div>
 
-            <!-- MODE B: QR Code -->
-            <div id="generateQrMode" style="display:none;">
-              <div class="d-flex align-items-center justify-content-between mb-2">
-                <div class="section-label mb-0">QR Code <span>2D Matrix</span></div>
-                <button class="btn-icon text-muted" id="qrSettingsBtn" title="QR Code Settings" onclick="$('#qrSettingsPanel').slideToggle('fast')">
-                  <i class="bi bi-gear-fill" style="font-size:1.15rem;"></i>
+            <!-- Manual Entry Trigger Pill -->
+            <button type="button" class="gen-v2-manual-trigger" id="genManualTriggerBtn" onclick="toggleGenManualEntry()">
+              <span class="d-inline-flex align-items-center gap-2.5 mx-auto ps-3">
+                <i class="bi bi-keyboard" style="font-size:1.15rem;"></i>
+                <span>Enter Manually</span>
+              </span>
+              <i class="bi bi-chevron-right gen-v2-manual-chevron" id="genManualChevron"></i>
+            </button>
+
+            <!-- Expandable Inline Manual Text Input + Generate Button -->
+            <div class="gen-v2-manual-drawer" id="genManualExpandWrap" style="display:none;">
+              <div class="gen-v2-manual-row">
+                <input type="text" id="genManualInput" class="gen-v2-manual-input mono" placeholder="Type or paste tracking / QR text..." autocomplete="off" onkeydown="if(event.key==='Enter'){event.preventDefault();submitGenManualEntry();}">
+                <button type="button" class="gen-v2-manual-ocr-btn" onclick="openSlimOcrReader('genManualInput')" title="Scan text via OCR">
+                  <i class="bi bi-camera"></i>
+                </button>
+                <button type="button" class="gen-v2-manual-go-btn" onclick="submitGenManualEntry()">
+                  Generate
                 </button>
               </div>
-              <div class="mb-3 scan-input-wrap has-dual-actions">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3"/><rect x="9" y="9" width="6" height="6"/></svg>
-                <input type="text" id="qrInput" class="scan-input mono" placeholder="Enter text or URL to generate QR code">
-                <div class="scan-input-actions">
-                  <button type="button" class="gen-action-btn btn-scan" onclick="openGenerateScanner('qrInput', window.handleGenerateTabBarcodeCallback, 'generate')" title="Camera Scan Barcode / QR (Fast Regenerate)">
-                    <i class="bi bi-upc-scan"></i>
-                    <span>Scan</span>
-                  </button>
-                  <button type="button" class="gen-action-btn btn-ocr" onclick="openSlimOcrReader('qrInput')" title="Camera Text / Numbers OCR">
-                    <i class="bi bi-camera"></i>
-                    <span>OCR</span>
-                  </button>
-                </div>
-              </div>
-              <!-- Settings Panel -->
-              <div id="qrSettingsPanel" class="p-3 mb-3 rounded" style="display:none; background: var(--paper); border: 1px solid var(--line);">
-                <div class="row g-2">
-                  <div class="col-6">
-                    <label class="small text-muted mb-1" style="font-size:.78rem; font-weight:600;">Dark Color</label>
-                    <input type="color" id="qrColorDark" class="form-control form-control-color w-100" value="#000000">
-                  </div>
-                  <div class="col-6">
-                    <label class="small text-muted mb-1" style="font-size:.78rem; font-weight:600;">Light Color</label>
-                    <input type="color" id="qrColorLight" class="form-control form-control-color w-100" value="#ffffff">
-                  </div>
-                  <div class="col-6 mt-2">
-                    <label class="small text-muted mb-1" style="font-size:.78rem; font-weight:600;">Error Correction</label>
-                    <select id="qrCorrection" class="form-select form-select-sm" style="font-size:.82rem;">
-                      <option value="L">Low (L)</option>
-                      <option value="M" selected>Medium (M)</option>
-                      <option value="Q">Quartile (Q)</option>
-                      <option value="H">High (H)</option>
-                    </select>
-                  </div>
-                  <div class="col-6 mt-2">
-                    <label class="small text-muted mb-1" style="font-size:.78rem; font-weight:600;">Margin</label>
-                    <input type="number" id="qrMargin" class="form-control form-control-sm" value="2" min="0" max="10">
-                  </div>
-                </div>
-              </div>
-
-              <div class="p-0 m-auto text-center mt-3" id="qrPrintArea" style="display: none; background:#FFFFFF; border:2px solid var(--line); border-radius:14px; padding:22px 18px; box-shadow:0 4px 16px rgba(0,0,0,0.06); max-width:360px;">
-                <canvas class="pb-2 pt-0" id="qrCanvas" style="max-width:100%; border-radius: 8px;"></canvas>
-              </div>
-
-              <div class="text-center d-print-none mt-3">
-                <button class="btn ghost disabled w-100" id="exportQrBtn" onclick="exportQrCode()">Export to PNG</button>
-              </div>
             </div>
-
           </div>
 
-          <section id="trackingInfoDisplay">
-            <div class="panel mt-2 text-start">
-              <div class="section-label">Tracking History <span>Events</span></div>
-              <div class="list-group placeholder-wave" id="trackingDetails"></div>
+          <!-- ==============================================================
+               STATE 2: EXPANDED BARCODE MANAGEMENT SHEET
+               ============================================================== -->
+          <div id="genManagementSheet" class="gen-v2-sheet" style="display:none;">
+            <!-- Drag Handle & Top-Right Close (✕) Button -->
+            <div class="gen-v2-sheet-handle"></div>
+            <button type="button" class="gen-v2-sheet-close" onclick="closeGenManagementSheet()" aria-label="Close barcode sheet" title="Close & return to scanner">
+              <i class="bi bi-x-lg"></i>
+            </button>
+
+            <!-- 1. Barcode Format Switcher -->
+            <div class="gen-v2-seg mt-2 mb-3">
+              <button type="button" class="gen-v2-seg-btn active" id="genSubtabBarcode" onclick="switchGenerateMode('barcode')">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="2" height="12"/><rect x="7" y="6" width="1" height="12"/><rect x="10" y="4" width="3" height="16"/><rect x="15" y="6" width="2" height="12"/><rect x="19" y="6" width="2" height="12"/></svg>
+                <span>Barcode (Code 128)</span>
+              </button>
+              <button type="button" class="gen-v2-seg-btn" id="genSubtabQr" onclick="switchGenerateMode('qr')">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="3" height="3"/><rect x="18" y="18" width="3" height="3"/></svg>
+                <span>QR Code (2D)</span>
+              </button>
             </div>
-            
-            <div class="modal fade" id="trackingPictureModal" tabindex="-1" aria-labelledby="exampleModalLabel" aria-hidden="true">
-              <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
-                <div class="modal-content">
-                  <div>
-                    <img id="trackingPicture" src="" class="img-fluid" alt="Proof of delivery">
-                  </div>
-                  <div class="modal-footer d-print-none">
-                    <button type="button" class="btn ghost btn-sm" data-bs-dismiss="modal">Close</button>
-                  </div>
+
+            <!-- Format Heading + Optional QR Settings Gear -->
+            <div class="d-flex align-items-center justify-content-between mb-2">
+              <div class="gen-v2-format-heading" id="genSheetFormatHeading">Code 128 Barcode</div>
+              <button type="button" class="gen-v2-qr-gear-btn" id="qrSettingsBtn" title="QR Code Settings" style="display:none;" onclick="$('#qrSettingsPanel').slideToggle(150)">
+                <i class="bi bi-sliders2"></i>
+              </button>
+            </div>
+
+            <!-- Optional Collapsible QR Settings (shown only when gear tapped in QR mode) -->
+            <div id="qrSettingsPanel" class="gen-v2-qr-settings mb-3" style="display:none;">
+              <div class="row g-2">
+                <div class="col-6">
+                  <label class="small text-muted mb-1" style="font-size:11px; font-weight:600;">Dark Color</label>
+                  <input type="color" id="qrColorDark" class="form-control form-control-color w-100" value="#000000">
+                </div>
+                <div class="col-6">
+                  <label class="small text-muted mb-1" style="font-size:11px; font-weight:600;">Light Color</label>
+                  <input type="color" id="qrColorLight" class="form-control form-control-color w-100" value="#ffffff">
+                </div>
+                <div class="col-6 mt-1">
+                  <label class="small text-muted mb-1" style="font-size:11px; font-weight:600;">Error Correction</label>
+                  <select id="qrCorrection" class="form-select form-select-sm" style="font-size:12px;">
+                    <option value="L">Low (L)</option>
+                    <option value="M" selected>Medium (M)</option>
+                    <option value="Q">Quartile (Q)</option>
+                    <option value="H">High (H)</option>
+                  </select>
+                </div>
+                <div class="col-6 mt-1">
+                  <label class="small text-muted mb-1" style="font-size:11px; font-weight:600;">Margin</label>
+                  <input type="number" id="qrMargin" class="form-control form-control-sm" value="2" min="0" max="10">
                 </div>
               </div>
             </div>
-          </section>
+
+            <!-- 2. 4-Button Utility Row: Copy | Scan | OCR | Track -->
+            <div class="gen-v2-util-row">
+              <button type="button" class="gen-v2-util-btn" onclick="copyGenActiveBarcode()">
+                <i class="bi bi-copy"></i>
+                <span>Copy</span>
+              </button>
+              <button type="button" class="gen-v2-util-btn" onclick="rescanFromGenSheet()">
+                <i class="bi bi-upc-scan"></i>
+                <span>Scan</span>
+              </button>
+              <button type="button" class="gen-v2-util-btn" onclick="openGenSheetOcr()">
+                <i class="bi bi-bounding-box"></i>
+                <span>OCR</span>
+              </button>
+              <button type="button" class="gen-v2-util-btn is-primary-track" id="trackPackageBtn" onclick="trackGenPackageAndExpand()">
+                <i class="bi bi-activity"></i>
+                <span>Track</span>
+              </button>
+            </div>
+
+            <!-- 3. Consolidated Status & Match Row -->
+            <div class="gen-v2-status-row">
+              <div class="gen-v2-status-left">
+                <span class="gen-v2-status-check"><i class="bi bi-check-lg"></i></span>
+                <span class="gen-v2-status-text"><strong>Status:</strong> Street / Client Label (Imprinted on Image &amp; Filename)</span>
+              </div>
+              <span id="generateManifestMatchHint" class="gen-v2-match-pill is-unmatched">Unmatched Stop</span>
+            </div>
+
+            <!-- 4. Editable Street / Client Input Pill -->
+            <div class="gen-v2-street-pill">
+              <i class="bi bi-geo-alt-fill gen-v2-street-pin"></i>
+              <input type="text" id="generateStreetClientLabel" class="gen-v2-street-input" placeholder="e.g. 1031 MOORES WALK LN" oninput="onGenStreetLabelInput()">
+              <button type="button" class="gen-v2-street-clear" onclick="clearGenStreetClientLabel()" title="Clear Street / Client Label">
+                <i class="bi bi-x-lg"></i>
+              </button>
+            </div>
+
+            <!-- 5. Hero Barcode Label Card -->
+            <div class="gen-v2-hero-card" id="genHeroLabelCard">
+              <div id="genHeroLine1" class="gen-v2-hero-line1" style="display:none;"></div>
+              <div id="genHeroLine2" class="gen-v2-hero-line2" style="display:none;"></div>
+
+              <div id="generateBarcodeMode">
+                <div id="printArea" class="gen-v2-canvas-wrap">
+                  <canvas id="barcode" style="max-width:100%; height:auto;"></canvas>
+                </div>
+              </div>
+
+              <div id="generateQrMode" style="display:none;">
+                <div id="qrPrintArea" class="gen-v2-canvas-wrap">
+                  <canvas id="qrCanvas" style="max-width:100%; height:auto; border-radius:8px;"></canvas>
+                </div>
+              </div>
+
+              <div id="genHeroTrackingText" class="gen-v2-hero-tracking mono"></div>
+            </div>
+
+            <!-- 6. Primary Export CTA (Brand Orange #f97316) -->
+            <button type="button" class="gen-v2-export-btn d-print-none" id="printButton" onclick="exportGenHeroLabelPng()">
+              <i class="bi bi-box-arrow-up" style="font-size:1.05rem;"></i>
+              <span>Export Barcode</span>
+            </button>
+
+            <!-- 7. Collapsible Tracking History Row -->
+            <div class="gen-v2-history-pill d-print-none" onclick="toggleGenTrackingHistory()">
+              <div class="d-flex align-items-center gap-2">
+                <i class="bi bi-clock-history" style="font-size:1.05rem; color:#0f172a;"></i>
+                <span class="fw-bold" style="font-size:13.5px; color:#0f172a;">Tracking History</span>
+                <span id="genTrackingCountBadge" class="gen-v2-history-count d-none">0</span>
+              </div>
+              <span class="gen-v2-history-link">
+                <span id="genTrackingToggleLabel">View Events</span>
+                <i class="bi bi-chevron-right" id="genTrackingChevron"></i>
+              </span>
+            </div>
+
+            <div id="genTrackingCollapseBody" class="gen-v2-history-body" style="display:none;">
+              <div class="list-group" id="trackingDetails"></div>
+            </div>
+          </div>
+
+          <!-- Proof of Delivery Photo Modal (used by Tracking History events) -->
+          <div class="modal fade" id="trackingPictureModal" tabindex="-1" aria-labelledby="exampleModalLabel" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+              <div class="modal-content">
+                <div>
+                  <img id="trackingPicture" src="" class="img-fluid" alt="Proof of delivery">
+                </div>
+                <div class="modal-footer d-print-none">
+                  <button type="button" class="btn ghost btn-sm" data-bs-dismiss="modal">Close</button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- 3. BULK TASK TAB -->
