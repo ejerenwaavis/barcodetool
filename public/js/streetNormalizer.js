@@ -7,6 +7,12 @@
 }(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
+  const DEFAULT_ZONES = [
+    { id: 'zone_a', name: 'Zone A', shortLabel: 'A', color: '#ec4899', driverName: '', isRemainderZone: false, streets: [] },
+    { id: 'zone_b', name: 'Zone B', shortLabel: 'B', color: '#8b5cf6', driverName: '', isRemainderZone: false, streets: [] },
+    { id: 'zone_c', name: 'Zone C', shortLabel: 'C', color: '#3b82f6', driverName: '', isRemainderZone: false, streets: [] }
+  ];
+
   const SUFFIX_MAP = {
     STREET: 'ST',
     STR: 'ST',
@@ -76,20 +82,16 @@
       return { houseNumber: null, normalizedStreet: '' };
     }
 
-    // Remove trailing city/state/zip if caller passed full period/comma address accidentally
     let line = raw.split(',')[0].trim();
     if (line.includes('.')) {
       const periodParts = line.split('.');
-      // Only take first segment if it looks like "750 YOSEMITE DR. SUWANEE. GA. 30024"
       if (periodParts.length >= 3 && /\d{5}/.test(periodParts[periodParts.length - 1])) {
         line = periodParts[0].trim();
       }
     }
 
-    // Uppercase and strip punctuation except # and - and /
     let upper = line.toUpperCase().replace(/[.,;:]+/g, ' ').replace(/\s+/g, ' ').trim();
 
-    // Extract leading house number (e.g. "1488", "1488A", "1488-B")
     let houseNumber = null;
     const houseMatch = upper.match(/^(\d+)(?:[A-Z]|-[A-Z0-9]+)?\s+(.*)$/);
     if (houseMatch) {
@@ -97,7 +99,6 @@
       upper = houseMatch[2].trim();
     }
 
-    // Strip trailing unit / apt / ste / # tokens
     upper = upper
       .replace(/\s+(?:APT|APARTMENT|STE|SUITE|UNIT|BLDG|BUILDING|FL|FLOOR|RM|ROOM|LOT|TRLR)\b.*$/i, '')
       .replace(/\s+#.*$/, '')
@@ -108,7 +109,6 @@
       return { houseNumber, normalizedStreet: '' };
     }
 
-    // Standardize street suffixes (check last token, or second-to-last if trailing directional like NW/SE)
     const tokens = upper.split(' ').filter(Boolean);
     const DIRECTIONALS = new Set(['N', 'S', 'E', 'W', 'NE', 'NW', 'SE', 'SW']);
 
@@ -133,7 +133,66 @@
   }
 
   /**
-   * Parse Seq No into { rawSeqLabel, baseStopNum, subStopNum, isDecimalAddition }
+   * Ensure zoneConfig always has seeded default zones (Zone A, Zone B, Zone C),
+   * clean deduplicated street lists, and at most one Remainder Zone.
+   */
+  function ensureZoneConfig(rawCfg) {
+    const cfg = (rawCfg && typeof rawCfg === 'object') ? rawCfg : {};
+    const out = {
+      outlierGapThreshold: Number.isFinite(Number(cfg.outlierGapThreshold)) ? Number(cfg.outlierGapThreshold) : 15,
+      zones: []
+    };
+
+    const palette = ['#ec4899', '#8b5cf6', '#3b82f6', '#10b981', '#f59e0b', '#ef4444'];
+    const rawZones = Array.isArray(cfg.zones) && cfg.zones.length > 0
+      ? cfg.zones
+      : JSON.parse(JSON.stringify(DEFAULT_ZONES));
+
+    let remainderClaimed = false;
+    rawZones.forEach((z, idx) => {
+      if (!z || typeof z !== 'object') return;
+      const letter = String.fromCharCode(65 + (idx % 26));
+      const name = String(z.name || ('Zone ' + letter)).trim() || ('Zone ' + letter);
+      const shortMatch = name.match(/^Zone\s+([A-Z0-9]{1,3})$/i);
+      const shortLabel = String(z.shortLabel || (shortMatch ? shortMatch[1].toUpperCase() : name.slice(0, 3).toUpperCase())).trim();
+
+      const dedupedStreets = [];
+      const seen = new Set();
+      (Array.isArray(z.streets) ? z.streets : []).forEach((st) => {
+        const norm = normalizeStreetAddress(st).normalizedStreet || String(st || '').toUpperCase().trim();
+        if (norm && !seen.has(norm)) {
+          seen.add(norm);
+          dedupedStreets.push(norm);
+        }
+      });
+
+      let isRem = Boolean(z.isRemainderZone);
+      if (isRem) {
+        if (remainderClaimed) isRem = false;
+        else remainderClaimed = true;
+      }
+
+      out.zones.push({
+        id: String(z.id || ('zone_' + letter.toLowerCase())),
+        name,
+        shortLabel,
+        color: String(z.color || palette[idx % palette.length]),
+        driverName: String(z.driverName || '').trim(),
+        isRemainderZone: isRem,
+        streets: dedupedStreets
+      });
+    });
+
+    if (!out.zones.length) {
+      out.zones = JSON.parse(JSON.stringify(DEFAULT_ZONES));
+    }
+
+    return out;
+  }
+
+  /**
+   * Parse Seq No into { rawSeqLabel, baseStopNum, subStopNum, isDecimalAddition, numericSeq }
+   * Never mutates rawSeqLabel.
    */
   function parseSeqNoParts(rawSeq) {
     const rawStr = String(rawSeq === null || rawSeq === undefined ? '' : rawSeq).trim();
@@ -142,7 +201,8 @@
         rawSeqLabel: rawStr || '?',
         baseStopNum: Number.POSITIVE_INFINITY,
         subStopNum: 0,
-        isDecimalAddition: false
+        isDecimalAddition: false,
+        numericSeq: Number.POSITIVE_INFINITY
       };
     }
 
@@ -153,41 +213,52 @@
       const baseStopNum = parseInt(basePart, 10);
       const subStopNum = subPart ? parseInt(subPart, 10) : 0;
       const isDecimalAddition = Number.isFinite(baseStopNum) && subPart.length > 0 && subStopNum > 0;
+      const numericSeq = Number.isFinite(baseStopNum)
+        ? (baseStopNum + (subStopNum / 10000))
+        : Number.POSITIVE_INFINITY;
       return {
         rawSeqLabel: rawStr,
         baseStopNum: Number.isFinite(baseStopNum) ? baseStopNum : Number.POSITIVE_INFINITY,
         subStopNum: Number.isFinite(subStopNum) ? subStopNum : 0,
-        isDecimalAddition
+        isDecimalAddition,
+        numericSeq
       };
     }
 
     const baseNum = parseInt(rawStr.replace(/[^\d-]/g, ''), 10);
+    const validBase = Number.isFinite(baseNum) ? baseNum : Number.POSITIVE_INFINITY;
     return {
       rawSeqLabel: rawStr,
-      baseStopNum: Number.isFinite(baseNum) ? baseNum : Number.POSITIVE_INFINITY,
+      baseStopNum: validBase,
       subStopNum: 0,
-      isDecimalAddition: false
+      isDecimalAddition: false,
+      numericSeq: validBase
     };
   }
 
   /**
-   * Address-Only Spatial Slotting & Ordered Street Memory Engine
-   * Never uses Lat/Lng or external geocoding APIs.
+   * Address-Only Spatial Slotting, Remainder Zone Resolution & Continuous effectiveOrderKey Engine.
+   * Never uses Lat/Lng or external geocoding APIs, and NEVER alters rawSeqLabel.
    */
   function computeSpatialSlotting(packages, zoneConfig, options) {
     const list = Array.isArray(packages) ? packages : [];
-    const cfg = zoneConfig || {};
-    const zones = Array.isArray(cfg.zones) ? cfg.zones : [];
-    const outlierGapThreshold = Number.isFinite(Number(options && options.outlierGapThreshold))
-      ? Number(options.outlierGapThreshold)
-      : (Number.isFinite(Number(cfg.outlierGapThreshold)) ? Number(cfg.outlierGapThreshold) : 15);
+    const cfg = ensureZoneConfig(zoneConfig);
+    const zones = cfg.zones;
+    const opts = options || {};
+
+    // Determine active Remainder / Catch-All Zone (session override OR zone.isRemainderZone)
+    let remainderZone = null;
+    if (opts.remainderZoneId) {
+      remainderZone = zones.find(z => z.id === opts.remainderZoneId) || null;
+    }
+    if (!remainderZone) {
+      remainderZone = zones.find(z => z.isRemainderZone) || null;
+    }
 
     // Build street -> zone(s) index preserving ordered index in each zone.streets
     const streetToZones = new Map();
-    const zoneById = new Map();
     zones.forEach((z) => {
       if (!z || !z.id) return;
-      zoneById.set(z.id, z);
       const streets = Array.isArray(z.streets) ? z.streets : [];
       streets.forEach((st, idx) => {
         const norm = normalizeStreetAddress(st).normalizedStreet || String(st).toUpperCase().trim();
@@ -197,7 +268,7 @@
       });
     });
 
-    // Pre-parse street and sequence parts on every package
+    // Pre-parse street and sequence parts on every package (keeping rawSeqLabel immutable)
     list.forEach((pkg, idx) => {
       const addrForParse = pkg.addressLine1 || pkg.primaryAddr || pkg.address || '';
       const parsedAddr = normalizeStreetAddress(addrForParse);
@@ -209,18 +280,21 @@
       pkg.baseStopNum = seqParts.baseStopNum;
       pkg.subStopNum = seqParts.subStopNum;
       pkg.isDecimalAddition = seqParts.isDecimalAddition;
+      pkg.numericSeq = seqParts.numericSeq;
+      pkg.assignedViaRemainder = false;
+      pkg.slottedNearStop = null;
       if (pkg.origIndex === undefined) pkg.origIndex = idx;
     });
 
-    // Track base integer stops by normalizedStreet and by zoneId+street
     const integerStopsByStreet = new Map();
     const integerStopsByZoneStreet = new Map();
 
-    // PASS 1: Assign base integer stops (isDecimalAddition === false)
+    // PASS 1: Base Integer Stops (isDecimalAddition === false)
     list.forEach((pkg) => {
       if (pkg.isDecimalAddition) return;
 
       pkg.slotAnchorSeq = null;
+      pkg.slottedNearStop = null;
       pkg.slotBadge = '';
       pkg.slotType = 'base';
       pkg.effectiveOrderKey = Number.isFinite(pkg.baseStopNum)
@@ -228,13 +302,15 @@
         : (999999 + (pkg.origIndex || 0));
 
       const streetMatches = streetToZones.get(pkg.normalizedStreet) || [];
-      if (streetMatches.length === 1) {
+      if (streetMatches.length >= 1) {
         pkg.assignedZoneId = streetMatches[0].zone.id;
-      } else if (streetMatches.length > 1) {
-        // Multi-zone road: will break ties after collecting all base stops, tentatively assign first
-        pkg.assignedZoneId = streetMatches[0].zone.id;
+        pkg.assignedViaRemainder = false;
+      } else if (remainderZone) {
+        pkg.assignedZoneId = remainderZone.id;
+        pkg.assignedViaRemainder = true;
       } else {
         pkg.assignedZoneId = 'unassigned';
+        pkg.assignedViaRemainder = false;
       }
 
       if (pkg.normalizedStreet && Number.isFinite(pkg.baseStopNum)) {
@@ -245,7 +321,7 @@
       }
     });
 
-    // Tie-breaker pass for multi-zone streets using closest houseNumber to existing stops on that street
+    // Multi-zone street tie-breaker using closest houseNumber to existing stops on that street
     list.forEach((pkg) => {
       if (pkg.isDecimalAddition || !pkg.normalizedStreet) return;
       const streetMatches = streetToZones.get(pkg.normalizedStreet) || [];
@@ -297,89 +373,165 @@
       return best;
     }
 
-    // PASS 2: Slot decimal additions (isDecimalAddition === true)
-    list.forEach((pkg) => {
-      if (!pkg.isDecimalAddition) return;
+    // Fractional slot allocator so multiple packages anchored to the same integer stop
+    // receive strictly increasing continuous keys (e.g., 207.001, 207.002) < 207.49
+    const anchorCounters = new Map();
+    function nextFractionalOffset(bucketKey) {
+      const nextRank = (anchorCounters.get(bucketKey) || 0) + 1;
+      anchorCounters.set(bucketKey, nextRank);
+      return Math.min(nextRank * 0.001, 0.489);
+    }
 
-      const sameStreetCandidates = integerStopsByStreet.get(pkg.normalizedStreet) || [];
+    // Sort decimal additions deterministically before slotting so fractional offsets preserve subStop / origIndex order
+    const decimalStops = list
+      .filter(p => p.isDecimalAddition)
+      .sort((a, b) => {
+        const na = Number.isFinite(a.numericSeq) ? a.numericSeq : 999999;
+        const nb = Number.isFinite(b.numericSeq) ? b.numericSeq : 999999;
+        if (na !== nb) return na - nb;
+        return (a.origIndex || 0) - (b.origIndex || 0);
+      });
+
+    // Track first decimal stop per unmapped street so multi-package decimal-only streets also stay grouped
+    const firstUnanchoredDecimalByStreet = new Map();
+
+    // PASS 2: Deterministic Slotting for Decimal / Late-Wave Stops
+    decimalStops.forEach((pkg) => {
+      // Priority 1: Same-Street Integer Anchor in Active Manifest (Highest Priority)
+      const sameStreetCandidates = pkg.normalizedStreet ? (integerStopsByStreet.get(pkg.normalizedStreet) || []) : [];
       const nearestSameStreet = pickClosestAnchor(sameStreetCandidates, pkg);
-      const isOutlier = !nearestSameStreet ||
-        !Number.isFinite(pkg.baseStopNum) ||
-        Math.abs(pkg.baseStopNum - nearestSameStreet.baseStopNum) > outlierGapThreshold;
 
-      // Case 1: Same-Street Match in Active Manifest (when outlier or matching street)
-      if (nearestSameStreet && isOutlier) {
-        pkg.slotAnchorSeq = nearestSameStreet.rawSeqLabel;
-        pkg.effectiveOrderKey = nearestSameStreet.baseStopNum + (pkg.subStopNum / 10000);
-        pkg.assignedZoneId = nearestSameStreet.assignedZoneId || 'unassigned';
-        pkg.slotBadge = 'Slotted → #' + nearestSameStreet.rawSeqLabel;
-        pkg.slotType = 'same_street';
+      if (nearestSameStreet && Number.isFinite(nearestSameStreet.baseStopNum)) {
+        const offset = nextFractionalOffset('after_' + nearestSameStreet.baseStopNum);
+        const movedAcrossStops = !Number.isFinite(pkg.baseStopNum) || Math.abs(pkg.baseStopNum - nearestSameStreet.baseStopNum) > 1;
+
+        pkg.effectiveOrderKey = nearestSameStreet.baseStopNum + offset;
+        pkg.assignedZoneId = nearestSameStreet.assignedZoneId || (remainderZone ? remainderZone.id : 'unassigned');
+        pkg.assignedViaRemainder = Boolean(nearestSameStreet.assignedViaRemainder);
+        pkg.slottedNearStop = nearestSameStreet.rawSeqLabel;
+
+        if (movedAcrossStops) {
+          pkg.slotAnchorSeq = nearestSameStreet.rawSeqLabel;
+          pkg.slotBadge = 'Slotted → #' + nearestSameStreet.rawSeqLabel;
+          pkg.slotType = 'same_street';
+        } else {
+          pkg.slotAnchorSeq = null;
+          pkg.slotBadge = '';
+          pkg.slotType = 'natural_decimal';
+        }
         return;
       }
 
-      if (nearestSameStreet && !isOutlier) {
-        // Non-outlier decimal stop stays in natural sequence order & inherits street's zone
-        pkg.slotAnchorSeq = null;
-        pkg.effectiveOrderKey = pkg.baseStopNum + (pkg.subStopNum / 10000);
-        pkg.assignedZoneId = nearestSameStreet.assignedZoneId || 'unassigned';
-        pkg.slotBadge = '';
-        pkg.slotType = 'natural_decimal';
-        return;
-      }
-
-      // Case 2: Ordered Street Memory Match (Street is missing from today's manifest, but exists in zone.streets)
-      const zoneEntries = streetToZones.get(pkg.normalizedStreet) || [];
+      // Priority 2: Ordered Street Memory Neighbor Anchor (Preceding or Following Street in Zone Memory)
+      const zoneEntries = pkg.normalizedStreet ? (streetToZones.get(pkg.normalizedStreet) || []) : [];
       if (zoneEntries.length > 0) {
-        let matchedAnchor = null;
+        let precedingAnchor = null;
+        let followingAnchor = null;
         let matchedZoneId = zoneEntries[0].zone.id;
 
         for (const entry of zoneEntries) {
           const z = entry.zone;
           const orderedStreets = Array.isArray(z.streets) ? z.streets : [];
-          // Walk backward from entry.index - 1 to find nearest preceding street present in today's manifest
+
+          // 2a. Walk backward for nearest preceding street present in today's manifest
           for (let i = entry.index - 1; i >= 0; i--) {
             const prevNorm = normalizeStreetAddress(orderedStreets[i]).normalizedStreet || String(orderedStreets[i]).toUpperCase().trim();
             if (!prevNorm) continue;
             const prevCandidates = integerStopsByZoneStreet.get(z.id + '|' + prevNorm) || integerStopsByStreet.get(prevNorm) || [];
             if (prevCandidates.length > 0) {
-              // Pick the last/highest stop on that preceding street
               const sortedPrev = [...prevCandidates].sort((a, b) => a.baseStopNum - b.baseStopNum);
-              matchedAnchor = sortedPrev[sortedPrev.length - 1];
+              precedingAnchor = sortedPrev[sortedPrev.length - 1];
               matchedZoneId = z.id;
               break;
             }
           }
-          if (matchedAnchor) break;
+          if (precedingAnchor) break;
+
+          // 2b. Walk forward for nearest following street present in today's manifest
+          for (let i = entry.index + 1; i < orderedStreets.length; i++) {
+            const nextNorm = normalizeStreetAddress(orderedStreets[i]).normalizedStreet || String(orderedStreets[i]).toUpperCase().trim();
+            if (!nextNorm) continue;
+            const nextCandidates = integerStopsByZoneStreet.get(z.id + '|' + nextNorm) || integerStopsByStreet.get(nextNorm) || [];
+            if (nextCandidates.length > 0) {
+              const sortedNext = [...nextCandidates].sort((a, b) => a.baseStopNum - b.baseStopNum);
+              followingAnchor = sortedNext[0];
+              matchedZoneId = z.id;
+              break;
+            }
+          }
+          if (followingAnchor) break;
         }
 
-        if (matchedAnchor) {
-          pkg.slotAnchorSeq = matchedAnchor.rawSeqLabel;
-          pkg.effectiveOrderKey = matchedAnchor.baseStopNum + (pkg.subStopNum / 10000);
+        if (precedingAnchor && Number.isFinite(precedingAnchor.baseStopNum)) {
+          const offset = nextFractionalOffset('after_' + precedingAnchor.baseStopNum);
+          pkg.slotAnchorSeq = precedingAnchor.rawSeqLabel;
+          pkg.slottedNearStop = precedingAnchor.rawSeqLabel;
+          pkg.effectiveOrderKey = precedingAnchor.baseStopNum + offset;
           pkg.assignedZoneId = matchedZoneId;
-          pkg.slotBadge = 'After #' + matchedAnchor.rawSeqLabel + ' (Zone Order)';
+          pkg.assignedViaRemainder = false;
+          pkg.slotBadge = 'After #' + precedingAnchor.rawSeqLabel + ' (Zone Order)';
           pkg.slotType = 'zone_order';
           return;
         }
 
-        // Street is in a zone, even if no preceding street is in today's manifest
+        if (followingAnchor && Number.isFinite(followingAnchor.baseStopNum)) {
+          const offset = nextFractionalOffset('before_' + followingAnchor.baseStopNum);
+          pkg.slotAnchorSeq = followingAnchor.rawSeqLabel;
+          pkg.slottedNearStop = followingAnchor.rawSeqLabel;
+          pkg.effectiveOrderKey = followingAnchor.baseStopNum - 0.5 + offset;
+          pkg.assignedZoneId = matchedZoneId;
+          pkg.assignedViaRemainder = false;
+          pkg.slotBadge = 'Before #' + followingAnchor.rawSeqLabel + ' (Zone Order)';
+          pkg.slotType = 'zone_order';
+          return;
+        }
+
+        // Mapped in zone memory, though no neighbor street has an integer stop today
         pkg.slotAnchorSeq = null;
-        pkg.effectiveOrderKey = Number.isFinite(pkg.baseStopNum)
-          ? (pkg.baseStopNum + (pkg.subStopNum / 10000))
+        pkg.slottedNearStop = null;
+        pkg.effectiveOrderKey = Number.isFinite(pkg.numericSeq)
+          ? pkg.numericSeq
           : (999999 + (pkg.origIndex || 0));
         pkg.assignedZoneId = matchedZoneId;
+        pkg.assignedViaRemainder = false;
         pkg.slotBadge = '';
         pkg.slotType = 'zone_memory';
         return;
       }
 
-      // Case 3: Fallback — Unmapped and absent today
-      pkg.slotAnchorSeq = null;
-      pkg.effectiveOrderKey = Number.isFinite(pkg.baseStopNum)
-        ? (pkg.baseStopNum + (pkg.subStopNum / 10000))
+      // Priority 3: Natural Numeric Fallback (keeping same-street decimal-only siblings grouped together)
+      let naturalKey = Number.isFinite(pkg.numericSeq)
+        ? pkg.numericSeq
         : (999999 + (pkg.origIndex || 0));
-      pkg.assignedZoneId = 'unassigned';
-      pkg.slotBadge = 'Needs Zone';
-      pkg.slotType = 'needs_zone';
+
+      if (pkg.normalizedStreet) {
+        if (firstUnanchoredDecimalByStreet.has(pkg.normalizedStreet)) {
+          const leadPkg = firstUnanchoredDecimalByStreet.get(pkg.normalizedStreet);
+          const sibOffset = nextFractionalOffset('decsib_' + pkg.normalizedStreet) * 0.01;
+          naturalKey = leadPkg.effectiveOrderKey + sibOffset;
+          pkg.slotAnchorSeq = leadPkg.rawSeqLabel;
+          pkg.slottedNearStop = leadPkg.rawSeqLabel;
+        } else {
+          firstUnanchoredDecimalByStreet.set(pkg.normalizedStreet, pkg);
+          pkg.slotAnchorSeq = null;
+        }
+      } else {
+        pkg.slotAnchorSeq = null;
+      }
+
+      pkg.effectiveOrderKey = naturalKey;
+
+      if (remainderZone) {
+        pkg.assignedZoneId = remainderZone.id;
+        pkg.assignedViaRemainder = true;
+        pkg.slotBadge = pkg.slotAnchorSeq ? ('Slotted → #' + pkg.slotAnchorSeq) : '';
+        pkg.slotType = pkg.slotAnchorSeq ? 'same_street' : 'remainder';
+      } else {
+        pkg.assignedZoneId = 'unassigned';
+        pkg.assignedViaRemainder = false;
+        pkg.slotBadge = pkg.slotAnchorSeq ? ('Slotted → #' + pkg.slotAnchorSeq) : 'Needs Zone';
+        pkg.slotType = pkg.slotAnchorSeq ? 'same_street' : 'needs_zone';
+      }
     });
 
     return list;
@@ -401,7 +553,6 @@
     let zip = '';
     let unit = '';
 
-    // 1. JSON payload
     if ((raw.startsWith('{') && raw.endsWith('}')) || (raw.startsWith('[') && raw.endsWith(']'))) {
       try {
         const obj = JSON.parse(raw);
@@ -415,16 +566,13 @@
       } catch (e) {}
     }
 
-    // 2. Carrier tracking regex extraction across entire payload
     const trackingMatch = raw.match(/\b(1LS[A-Z0-9]{10,}|D100[A-Z0-9]{9,}|C\d{2}[A-Z0-9]{9,}|L[A-Z]{2}[A-Z0-9]{8,}|SPX[A-Z0-9]{10,}|TBA\d{10,}|1Z[A-Z0-9]{16}|9[2-5]\d{18,24})\b/i);
     if (!trackingBarcode && trackingMatch) {
       trackingBarcode = trackingMatch[0].toUpperCase();
     }
 
-    // 3. Split by ANSI/GS1 delimiters (\x1e, \x1d, |, \n, \r, \t, ;)
     const tokens = raw.split(/[\x1e\x1d|\n\r\t;]+/).map(t => t.trim()).filter(Boolean);
 
-    // Key-value extraction (e.g., ADDR:, NAME:, TO:, ZIP:)
     tokens.forEach(tok => {
       const kv = tok.match(/^(ADDR|ADDRESS|STREET|ST|NAME|REC|RECIPIENT|CLIENT|TO|ZIP|POSTAL|APT|UNIT|STE|TRACK|TRACKING|BARCODE)\s*[:=]\s*(.+)$/i);
       if (kv) {
@@ -438,7 +586,6 @@
       }
     });
 
-    // Heuristic token scan for street address & client name if not explicitly keyed
     const streetRegex = /\b\d{1,6}\s+[A-Za-z0-9.\s'-]{2,45}\b(?:ST|STREET|AVE|AVENUE|RD|ROAD|DR|DRIVE|LN|LANE|CT|COURT|BLVD|BOULEVARD|WAY|PKWY|PARKWAY|CIR|CIRCLE|PL|PLACE|TRL|TRAIL|HWY|TER|TERRACE)\b/i;
     for (const tok of tokens) {
       if (!streetAddress && streetRegex.test(tok)) {
@@ -473,7 +620,9 @@
   }
 
   return {
+    DEFAULT_ZONES,
     SUFFIX_MAP,
+    ensureZoneConfig,
     normalizeStreetAddress,
     parseSeqNoParts,
     computeSpatialSlotting,

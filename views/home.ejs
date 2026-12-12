@@ -561,6 +561,12 @@
                     <i class="bi bi-sort-numeric-down" id="preloadSortToggleIcon"></i>
                     <span id="preloadSortToggleText">Sort: Seq #</span>
                   </button>
+                  <div class="dropdown">
+                    <button type="button" class="manifest-header-pill dropdown-toggle" id="manifestZonesDropdownBtn" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" title="Filter by Route Zone">
+                      <span id="manifestZonesPillLabel">Zones</span>
+                    </button>
+                    <div class="dropdown-menu dropdown-menu-end shadow border p-2" id="manifestZonesDropdownMenu" style="min-width:225px; border-radius:14px;"></div>
+                  </div>
                   <button type="button" class="manifest-header-pill" onclick="toggleManifestQuickSearch()" title="Quick search manifest">
                     <i class="bi bi-search" style="font-size:11px;"></i>
                   </button>
@@ -579,10 +585,7 @@
                   </div>
                 </div>
 
-                <!-- Multi-Select Route Zone Filter Chips -->
-                <div class="zone-chip-strip mb-1.5" id="preloadZoneChipStrip"></div>
-
-                <!-- 5 Filter Pill Tabs: All, Local, New (Delta), Pending, Scanned -->
+                <!-- 4 Core Filter Pill Tabs: All, Local, New, Pending -->
                 <div class="manifest-pill-tabs mb-2.5" id="preloadFilterStatusGroup">
                   <button type="button" class="m-pill-tab active" data-status="all" onclick="setPreloadStatusFilter('all')">
                     All (<span id="filterCountAll">0</span>)
@@ -595,9 +598,6 @@
                   </button>
                   <button type="button" class="m-pill-tab" data-status="pending" onclick="setPreloadStatusFilter('pending')">
                     Pending (<span id="filterCountPending">0</span>)
-                  </button>
-                  <button type="button" class="m-pill-tab" data-status="prescanned" onclick="setPreloadStatusFilter('prescanned')">
-                    Scanned (<span id="filterCountScanned">0</span>)
                   </button>
                 </div>
 
@@ -1683,6 +1683,17 @@
         <span class="badge bg-light text-dark border" id="auditTargetBadge" style="font-size:10.5px;">Audit</span>
       </div>
       <div class="offcanvas-body sheet-body">
+        <!-- Multi-Select Route Zones Filter (Bulk Display & Export) -->
+        <div class="sheet-section mb-2.5">
+          <div class="d-flex align-items-center justify-content-between mb-1">
+            <label class="sheet-label mb-0">Zones Included in Output</label>
+            <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none fw-bold" style="font-size:11px;" onclick="closeBottomSheet('statusAuditSheet'); openRouteZonesWorkspace();">
+              Manage Zones
+            </button>
+          </div>
+          <div id="auditZoneCheckboxesContainer" class="d-flex flex-wrap gap-1.5"></div>
+        </div>
+
         <!-- Source Provenance Filter Pills (4 Modes) -->
         <div class="sheet-section mb-2.5">
           <label class="sheet-label mb-1">Scan Provenance Filter</label>
@@ -2125,56 +2136,161 @@
       </div>
     </div>
 
-    <!-- SHEET 9: DYNAMIC ROUTE ZONES, DAILY DRIVERS & ORDERED STREET MEMORY -->
-    <div class="offcanvas offcanvas-bottom route-bottom-sheet" tabindex="-1" id="routeZonesSheet" aria-labelledby="routeZonesSheetLabel">
-      <div class="sheet-drag-handle"></div>
-      <div class="offcanvas-header sheet-header">
-        <button type="button" class="sheet-back-btn" data-bs-dismiss="offcanvas">
-          <i class="bi bi-arrow-left"></i> Back to Scanner
+    <!-- FULL-SCREEN WORKSPACE: ROUTE ZONES & STREETS -->
+    <div id="routeZonesWorkspace" class="rz-fullscreen-workspace d-print-none" style="display:none;" aria-hidden="true">
+      <!-- Clean Sticky Header -->
+      <header class="rz-sticky-header">
+        <button type="button" class="rz-back-btn" onclick="closeRouteZonesWorkspace()">
+          <i class="bi bi-arrow-left"></i>
+          <span>Back</span>
         </button>
-        <span class="sheet-title" id="routeZonesSheetLabel">Route Zones &amp; Streets</span>
-        <button type="button" class="btn btn-sm btn-outline-primary py-0.5 px-2 fw-bold" style="font-size:11px;" onclick="addNewCustomZone()">
-          <i class="bi bi-plus-lg"></i> Zone
-        </button>
-      </div>
-      <div class="offcanvas-body sheet-body">
-        <!-- 1. Today's Driver Assignments Bar -->
-        <div class="sheet-section mb-3 p-2.5 rounded-3 border bg-light">
-          <label class="sheet-label mb-1.5">
-            <i class="bi bi-person-badge me-1 text-primary"></i>Today's Driver Assignments
-          </label>
-          <div id="zoneDriverAssignmentsBar" class="d-flex flex-column gap-1.5"></div>
+
+        <div class="rz-header-title-wrap">
+          <span class="rz-header-title">Route Zones &amp; Streets</span>
+          <span class="rz-saved-pill" id="rzSavedBadge">
+            <i class="bi bi-check2-circle"></i> <span id="rzSavedBadgeText">Saved</span>
+          </span>
         </div>
 
-        <!-- 2. 1-Tap Capture Streets from Stop Range -->
-        <div class="sheet-section mb-3 p-2.5 rounded-3 border bg-white">
-          <label class="sheet-label mb-1.5">
-            <i class="bi bi-magic me-1 text-success"></i>Capture Streets from Stop Range
-          </label>
-          <div class="d-flex gap-1.5 align-items-center flex-wrap">
-            <input type="number" id="captureRangeStart" class="form-control form-control-sm mono" style="width:74px;" placeholder="Start">
-            <span class="small text-muted fw-bold">to</span>
-            <input type="number" id="captureRangeEnd" class="form-control form-control-sm mono" style="width:74px;" placeholder="End">
-            <select id="captureRangeTargetZone" class="form-select form-select-sm flex-grow-1" style="min-width:110px;"></select>
-            <button type="button" class="btn btn-sm primary fw-bold px-2.5" onclick="captureStreetsFromStopRange()">
-              Capture
-            </button>
-          </div>
-          <div class="small text-muted mt-1" style="font-size:10.5px;">
-            Extracts all unique normalized streets between Start &amp; End stop numbers in route order.
-          </div>
-        </div>
+        <button type="button" class="rz-add-zone-btn" onclick="addZoneToConfig()">
+          <i class="bi bi-plus-lg"></i>
+          <span>Zone</span>
+        </button>
+      </header>
 
-        <!-- 3. Zone Selector Tabs & Ordered Street Memory Editor -->
-        <div class="sheet-section">
-          <div class="d-flex align-items-center justify-content-between mb-1.5">
-            <label class="sheet-label mb-0">Zone Ordered Street Memory</label>
-            <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" style="font-size:10.5px;" onclick="reslotActiveManifestNow()">
-              <i class="bi bi-arrow-repeat me-1"></i>Re-Slot Now
-            </button>
+      <!-- Workspace Mobile Tab Bar (3 Focused Sections) -->
+      <nav class="rz-subnav-bar" role="tablist">
+        <button type="button" class="rz-subnav-tab active" id="rzTabBtnBuilder" onclick="switchRzWorkspaceTab('builder')">
+          <i class="bi bi-signpost-split"></i>
+          <span>Street Builder</span>
+        </button>
+        <button type="button" class="rz-subnav-tab" id="rzTabBtnMemory" onclick="switchRzWorkspaceTab('memory')">
+          <i class="bi bi-layers"></i>
+          <span>Zone Memory</span>
+          <span class="rz-tab-count" id="rzMemoryTotalBadge">0</span>
+        </button>
+        <button type="button" class="rz-subnav-tab" id="rzTabBtnDrivers" onclick="switchRzWorkspaceTab('drivers')">
+          <i class="bi bi-person-badge"></i>
+          <span>Drivers</span>
+        </button>
+      </nav>
+
+      <!-- Workspace Main Body (Mobile Tabs / Desktop Split Panes) -->
+      <div class="rz-workspace-body">
+        <div class="rz-desktop-grid">
+
+          <!-- ============================================================
+               SECTION 1: STREET BUILDER (MANIFEST POOL)
+               ============================================================ -->
+          <section class="rz-pane is-active" id="rzPaneBuilder">
+            <!-- Manifest Source Selector -->
+            <div class="rz-card mb-2.5">
+              <div class="d-flex align-items-center justify-content-between mb-1">
+                <label class="rz-card-label mb-0" for="rzSourceSelect">
+                  <i class="bi bi-database text-primary me-1"></i>Manifest Source
+                </label>
+                <span class="rz-source-meta" id="rzSourceMetaBadge">0 streets</span>
+              </div>
+              <select id="rzSourceSelect" class="form-select form-select-sm fw-semibold" onchange="onRzManifestSourceChange(this.value)">
+                <option value="active">Active Manifest (Today)</option>
+              </select>
+            </div>
+
+            <!-- Single-Manifest Range Capture Bar (Active OR Single Historical Manifest) -->
+            <div class="rz-card mb-2.5" id="rzRangeCaptureCard">
+              <div class="d-flex align-items-center justify-content-between mb-1.5">
+                <label class="rz-card-label mb-0">
+                  <i class="bi bi-lightning-charge-fill text-warning me-1"></i>Capture Streets from Stop Range
+                </label>
+                <span class="rz-preview-pill d-none" id="rzRangeMatchPreviewBadge">0 matches</span>
+              </div>
+              <div class="rz-range-row mb-1.5">
+                <input type="number" id="rzRangeStart" class="form-control form-control-sm mono rz-range-input" placeholder="Start #" oninput="onRzRangePreviewInput()">
+                <span class="small text-muted fw-bold">→</span>
+                <input type="number" id="rzRangeEnd" class="form-control form-control-sm mono rz-range-input" placeholder="End #" oninput="onRzRangePreviewInput()">
+                <select id="rzRangeTargetZone" class="form-select form-select-sm fw-bold rz-target-select"></select>
+              </div>
+              <button type="button" class="btn primary btn-sm w-100 py-2 fw-bold" id="rzRangeCaptureBtn" onclick="captureStreetsFromStopRange()">
+                Capture Streets
+              </button>
+              <div class="text-muted mt-1" style="font-size:11px;">
+                Extracts unique streets between Start &amp; End stop numbers in route order for the selected manifest.
+              </div>
+            </div>
+
+            <!-- Combined Historical Pool Hint (Shown only when All Saved Manifests is selected) -->
+            <div class="rz-hint-banner mb-2.5 d-none" id="rzCombinedModeHint">
+              <i class="bi bi-info-circle-fill text-primary me-1.5"></i>
+              <span>Select a single manifest to capture by stop range, or tap streets below to build zone memory safely.</span>
+            </div>
+
+            <!-- One-Tap Inverse Selection ("Assign Remaining → Zone B") -->
+            <div class="rz-card rz-inverse-card mb-2.5 d-none" id="rzInverseAssignCard">
+              <div class="d-flex align-items-center justify-content-between gap-2 mb-1.5">
+                <div class="fw-bold text-dark" style="font-size:12.5px;">
+                  <i class="bi bi-arrow-return-right text-primary me-1"></i>Assign Remaining (<span id="rzRemainingStreetsCount">0</span> streets)
+                </div>
+                <span class="badge bg-primary-subtle text-primary border border-primary-subtle" style="font-size:10px;">Inverse Split</span>
+              </div>
+              <div class="d-flex gap-1.5 align-items-center mb-1.5 flex-wrap">
+                <select id="rzInverseTargetZone" class="form-select form-select-sm fw-bold" style="flex:1; min-width:115px;"></select>
+                <select id="rzInverseModeSelect" class="form-select form-select-sm" style="flex:1.4; min-width:155px;">
+                  <option value="today_only" selected>Today's Split Only (Remainder)</option>
+                  <option value="save_memory">Save to Zone Memory</option>
+                </select>
+                <button type="button" class="btn btn-sm btn-dark fw-bold px-3" onclick="applyInverseRemainingZones()">
+                  Apply
+                </button>
+              </div>
+              <div class="text-muted" style="font-size:10.5px;">
+                <strong>Today's Split Only</strong> routes unmapped stops to that zone without bloating permanent street memory.
+              </div>
+            </div>
+
+            <!-- Tap-to-Assign Street Checklist Controls -->
+            <div class="rz-card">
+              <div class="d-flex align-items-center gap-2 mb-2 flex-wrap">
+                <div class="position-relative flex-grow-1" style="min-width:160px;">
+                  <i class="bi bi-search position-absolute top-50 translate-middle-y ms-2.5 text-muted" style="font-size:12px;"></i>
+                  <input type="text" id="rzStreetSearchInput" class="form-control form-control-sm ps-4" placeholder="Filter streets or stop #..." oninput="renderRzStreetChecklist()">
+                </div>
+                <button type="button" class="rz-unassigned-toggle active" id="rzUnassignedOnlyBtn" onclick="toggleRzUnassignedOnly()">
+                  <i class="bi bi-funnel-fill me-1"></i>Unassigned Only
+                </button>
+              </div>
+
+              <div id="rzStreetChecklistContainer" class="rz-street-checklist"></div>
+            </div>
+          </section>
+
+          <!-- ============================================================
+               RIGHT COLUMN ON DESKTOP / TABS 2 & 3 ON MOBILE
+               ============================================================ -->
+          <div class="rz-secondary-col">
+            <!-- SECTION 2: ZONE MEMORY -->
+            <section class="rz-pane" id="rzPaneMemory">
+              <div class="d-flex align-items-center justify-content-between mb-2">
+                <div>
+                  <div class="fw-bold text-dark" style="font-size:13.5px;">Ordered Zone Street Memory</div>
+                  <div class="text-muted" style="font-size:11px;">Used for automatic spatial slotting &amp; zone routing</div>
+                </div>
+                <button type="button" class="btn btn-sm btn-outline-primary fw-bold py-1 px-2.5" onclick="reslotActiveManifestNow()">
+                  <i class="bi bi-arrow-repeat me-1"></i>Re-Slot Now
+                </button>
+              </div>
+              <div id="rzZoneMemoryCards"></div>
+            </section>
+
+            <!-- SECTION 3: DRIVER ASSIGNMENTS & REMAINDER CATCH-ALL -->
+            <section class="rz-pane" id="rzPaneDrivers">
+              <div class="mb-2">
+                <div class="fw-bold text-dark" style="font-size:13.5px;">Today's Driver Assignments &amp; Remainder Zone</div>
+                <div class="text-muted" style="font-size:11px;">Assign drivers per zone for exports, or mark one zone as Catch-All Remainder.</div>
+              </div>
+              <div id="rzDriverAssignmentCards"></div>
+            </section>
           </div>
-          <div id="zoneEditorTabs" class="d-flex flex-wrap gap-1.5 mb-2"></div>
-          <div id="zoneEditorBody" class="p-2.5 rounded-3 border bg-white"></div>
+
         </div>
       </div>
     </div>
@@ -2191,9 +2307,9 @@
           </div>
           <div class="modal-body p-3">
             <div class="small text-muted mb-1">Normalized Street:</div>
-            <div class="fw-bold mono text-dark p-2 rounded bg-light border mb-2.5" id="assignModalStreetName" style="font-size:12.5px;">--</div>
+            <div class="fw-bold mono text-dark p-2 rounded bg-light border mb-2.5" id="assignStreetLabelText" style="font-size:12.5px;">--</div>
             <div class="small text-muted mb-1.5">Tap a Zone to append this street to its ordered list:</div>
-            <div id="assignModalZoneButtons" class="d-flex flex-column gap-1.5"></div>
+            <div id="assignStreetZoneButtons" class="d-flex flex-column gap-1.5"></div>
           </div>
         </div>
       </div>

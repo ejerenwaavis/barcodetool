@@ -826,13 +826,26 @@ let preloadActiveZoneIds = new Set(); // empty = All Zones
 const DEFAULT_ZONE_CONFIG = {
   outlierGapThreshold: 15,
   zones: [
-    { id: 'zone_a', name: 'Zone A', color: '#2563EB', driverName: '', streets: [] },
-    { id: 'zone_b', name: 'Zone B', color: '#7C3AED', driverName: '', streets: [] },
-    { id: 'zone_c', name: 'Zone C', color: '#059669', driverName: '', streets: [] }
+    { id: 'zone_a', name: 'Zone A', shortLabel: 'A', color: '#ec4899', driverName: '', isRemainderZone: false, streets: [] },
+    { id: 'zone_b', name: 'Zone B', shortLabel: 'B', color: '#8b5cf6', driverName: '', isRemainderZone: false, streets: [] },
+    { id: 'zone_c', name: 'Zone C', shortLabel: 'C', color: '#3b82f6', driverName: '', isRemainderZone: false, streets: [] }
   ]
 };
 let preloadZoneConfig = JSON.parse(JSON.stringify(DEFAULT_ZONE_CONFIG));
 let pendingAssignZonePkgId = null;
+
+function ensureActiveZoneConfig(persistIfSeeded = false) {
+  const wasEmpty = !preloadZoneConfig || !Array.isArray(preloadZoneConfig.zones) || preloadZoneConfig.zones.length === 0;
+  if (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.ensureZoneConfig) {
+    preloadZoneConfig = StreetNormalizer.ensureZoneConfig(preloadZoneConfig);
+  } else if (wasEmpty) {
+    preloadZoneConfig = JSON.parse(JSON.stringify(DEFAULT_ZONE_CONFIG));
+  }
+  if (wasEmpty && persistIfSeeded && typeof persistUserPrefs === 'function') {
+    persistUserPrefs();
+  }
+  return preloadZoneConfig;
+}
 
 // Intentional Workflow Filter States (Late-Wave Delta & Sequence Sub-Batching)
 let preloadDeltaFilter = {
@@ -1308,11 +1321,23 @@ function sortPackagesBySequenceNumeric(pkgs) {
   });
 }
 
+function getActiveRemainderZoneId() {
+  ensureActiveZoneConfig(false);
+  if (preloadSession && preloadSession.sessionRemainderZoneId) {
+    const exists = (preloadZoneConfig.zones || []).some(z => z.id === preloadSession.sessionRemainderZoneId);
+    if (exists) return preloadSession.sessionRemainderZoneId;
+  }
+  const remZ = (preloadZoneConfig.zones || []).find(z => z.isRemainderZone);
+  return remZ ? remZ.id : '';
+}
+
 function applySpatialSlottingToSession() {
+  ensureActiveZoneConfig(false);
   if (!preloadSession || !Array.isArray(preloadSession.packages) || !preloadSession.packages.length) return;
   if (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.computeSpatialSlotting) {
     StreetNormalizer.computeSpatialSlotting(preloadSession.packages, preloadZoneConfig, {
-      outlierGapThreshold: (preloadZoneConfig && preloadZoneConfig.outlierGapThreshold) || 15
+      outlierGapThreshold: (preloadZoneConfig && preloadZoneConfig.outlierGapThreshold) || 15,
+      remainderZoneId: getActiveRemainderZoneId()
     });
   }
 }
@@ -1881,6 +1906,10 @@ function applyUserPrefsObject(prefs, applySortToActive = false) {
   }
   if (prefs.zoneConfig && Array.isArray(prefs.zoneConfig.zones) && prefs.zoneConfig.zones.length) {
     preloadZoneConfig = JSON.parse(JSON.stringify(prefs.zoneConfig));
+    ensureActiveZoneConfig(false);
+    applySpatialSlottingToSession();
+  } else {
+    ensureActiveZoneConfig(true);
     applySpatialSlottingToSession();
   }
   updateRetentionToggleUI();
@@ -3199,8 +3228,7 @@ function openRouteToolSheet(toolName) {
     return;
   }
   if (toolName === 'routeZones') {
-    renderRouteZonesSheet();
-    openBottomSheet('routeZonesSheet');
+    openRouteZonesWorkspace();
     return;
   }
   if (!preloadSession || !preloadSession.packages) return;
@@ -3498,6 +3526,7 @@ function editPrimaryActiveFilter() {
   if (isSeqSplitActive()) openRouteToolSheet('seqBuilder');
   else if (isLateWaveFilterActive()) openRouteToolSheet('lateWave');
   else if (isDriversZipFilterActive()) openRouteToolSheet('driversZip');
+  else if (preloadActiveZoneIds.size > 0) openRouteZonesWorkspace();
 }
 
 function clearAllRouteToolFilters() {
@@ -3505,11 +3534,13 @@ function clearAllRouteToolFilters() {
   preloadSeqFilter = { rangesText: '', excludeText: '', adHocIncludeIds: [] };
   preloadDriverFilter = 'all';
   preloadZipLocks = new Set();
+  preloadActiveZoneIds.clear();
   if (preloadStatusFilter === 'delta') preloadStatusFilter = 'all';
   savePreloadSession();
+  renderZoneFilterChips();
   updatePreloadMetrics();
   renderPreloadTable();
-  showToast('Cleared active Route Tools filters', '');
+  showToast('Cleared active filters', '');
 }
 
 /* -------------------------------------------------- Live Manifest "Full Sync" & 4-Bucket Delta Merge Engine -------------------------------------------------- */
@@ -4272,9 +4303,11 @@ function updatePreloadMetrics() {
   const zoneAct = preloadActiveZoneIds.size > 0;
   const anyToolActive = seqAct || waveAct || drvZipAct || zoneAct;
 
+  const hasMappedZones = (preloadZoneConfig && Array.isArray(preloadZoneConfig.zones) && preloadZoneConfig.zones.some(z => (z.streets && z.streets.length) || z.isRemainderZone)) || Boolean(preloadSession && preloadSession.sessionRemainderZoneId);
   $('#rtDotSeqBuilder').toggleClass('d-none', !seqAct);
   $('#rtDotLateWave').toggleClass('d-none', !waveAct);
   $('#rtDotDriversZip').toggleClass('d-none', !drvZipAct);
+  $('#rtDotRouteZones').toggleClass('d-none', !(zoneAct || hasMappedZones));
   $('#routeToolsActiveBadge').toggleClass('d-none', !anyToolActive);
 
   if (anyToolActive) {
@@ -4293,6 +4326,9 @@ function updatePreloadMetrics() {
     }
     if (drvZipAct) {
       if (preloadZipLocks.size > 0) parts.push(`Zip ${Array.from(preloadZipLocks).join(', ')}`);
+    }
+    if (zoneAct) {
+      parts.push(getActiveZonesShortSummary());
     }
     $('#preloadActiveFilterSummary').text(`${parts.join(' • ')} (${total} pkgs)`);
     $('#preloadActiveFilterBar').show();
@@ -4473,11 +4509,12 @@ function renderPreloadTable() {
       slotBadgeHtml = '<span class="pkg-badge ' + slotCls + '">' + escapeHtml(pkg.slotBadge) + '</span>';
     }
     let zonePillHtml = '';
-    if (pkg.assignedZoneId) {
+    if (pkg.assignedZoneId && pkg.assignedZoneId !== 'unassigned') {
       const zObj = (preloadZoneConfig.zones || []).find(z => z.id === pkg.assignedZoneId);
       if (zObj) {
         const drvTxt = zObj.driverName ? ' · ' + zObj.driverName : '';
-        zonePillHtml = '<span class="pkg-zone-pill" style="border-color:' + zObj.color + '44;color:' + zObj.color + ';">' + escapeHtml(zObj.name + drvTxt) + '</span>';
+        const remTag = pkg.assignedViaRemainder ? ' (Rem)' : '';
+        zonePillHtml = '<span class="pkg-zone-pill" style="border-color:' + zObj.color + '55;color:' + zObj.color + ';">' + escapeHtml(zObj.name + remTag + drvTxt) + '</span>';
       }
     }
     const assignStreetBtnHtml = pkg.normalizedStreet
@@ -4989,6 +5026,7 @@ function openPreExportAudit(targetType = 'bulk_display', forceDeltaOnly = false)
 
   $('#auditOnlyDeltaCheck').prop('checked', Boolean(forceDeltaOnly || preloadStatusFilter === 'delta'));
 
+  renderAuditZoneCheckboxes();
   refreshPreExportAuditUI();
   openBottomSheet('statusAuditSheet');
 }
@@ -5192,7 +5230,7 @@ function openBulkBarcodeViewerWithPackages(pkgs) {
   recordBarcodesInSessionLedger(sorted);
 
   // Also sync Bulk Task tab textarea so both views stay in sync
-  const batchLines = sorted.map(p => `${p.barcode}, Seq #${p.seq} | ${p.fullAddress || p.address}`);
+  const batchLines = sorted.map(p => `${p.barcode}, Seq #${p.rawSeqLabel || p.seq} | ${p.fullAddress || p.address}`);
   $('#barcodesBatchText').val(batchLines.join('\n'));
 
   $('#viewerModalCountBadge').text(`${sorted.length} stops`);
@@ -5209,7 +5247,7 @@ function openBulkBarcodeViewerWithPackages(pkgs) {
       <div class="viewer-seq-card" onclick="$(this).toggleClass('active-focus')">
         <div class="viewer-seq-header">
           <div class="d-flex align-items-center gap-2">
-            <span class="viewer-seq-stamp">Seq #${escapeHtml(String(p.seq))}</span>
+            <span class="viewer-seq-stamp">Seq #${escapeHtml(String(p.rawSeqLabel || p.seq))}</span>
             <span class="pkg-route-pill">${escapeHtml(p.routeShortCode || p.shortCode || 'D-R1')}</span>
           </div>
           ${stBadge}
@@ -5342,7 +5380,8 @@ function exportAuditedCircuitCsv(pkgs) {
 
   const rows = sorted.map((p, idx) => {
     const addrInfo = parseStructuredAddress(p.primaryAddr || p.address, p.unit, p.city, p.state, p.zip);
-    const seqVal = (p.seq && p.seq !== '?') ? p.seq : (idx + 1);
+    const rawSeq = p.rawSeqLabel || p.seq;
+    const seqVal = (rawSeq && rawSeq !== '?') ? rawSeq : (idx + 1);
     const effEvent = p.status === 'prescanned'
       ? (p.rawLastEvent || 'Scanned')
       : (p.rawLastEvent || '');
@@ -5371,7 +5410,8 @@ function exportAuditedRoadWarriorCsv(pkgs) {
 
   const rows = sorted.map((p, idx) => {
     const addrInfo = parseStructuredAddress(p.primaryAddr || p.address, p.unit, p.city, p.state, p.zip);
-    const seqVal = (p.seq && p.seq !== '?') ? p.seq : (idx + 1);
+    const rawSeq = p.rawSeqLabel || p.seq;
+    const seqVal = (rawSeq && rawSeq !== '?') ? rawSeq : (idx + 1);
     return {
       'Stop Number': seqVal,
       'Street Address': addrInfo.addressLine1,
@@ -7635,29 +7675,137 @@ function handleGenerateScanResult(rawCode, format) {
   }
 }
 
-/* -------------------------------------------------- Dynamic Zones, Ordered Street Memory & Daily Driver Assignment -------------------------------------------------- */
+/* -------------------------------------------------- Dynamic Zones, Full-Screen Workspace, Historical Extraction & Spatial Slotting -------------------------------------------------- */
+
+let rzCurrentTab = 'builder'; // 'builder' | 'memory' | 'drivers'
+let rzSelectedSource = 'active'; // 'active' | 'all_saved' | sessionId
+let rzUnassignedOnly = true;
+let rzCachedHistoryMap = new Map(); // sessionId -> snapshot with packages
+let rzExpandedZoneIds = new Set(['zone_a', 'zone_b', 'zone_c']);
+
+function getZoneShortTag(z, idx) {
+  if (!z) return '?';
+  if (z.shortLabel) return z.shortLabel;
+  const m = String(z.name || '').match(/^Zone\s+([A-Z0-9]{1,3})$/i);
+  if (m) return m[1].toUpperCase();
+  return String(z.name || String.fromCharCode(65 + (idx || 0))).slice(0, 3).toUpperCase();
+}
+
+function getActiveZonesShortSummary() {
+  if (preloadActiveZoneIds.size === 0) return 'Zones';
+  ensureActiveZoneConfig(false);
+  const tags = Array.from(preloadActiveZoneIds).map(id => {
+    if (id === 'unassigned') return 'Unassigned';
+    const idx = (preloadZoneConfig.zones || []).findIndex(z => z.id === id);
+    const z = idx >= 0 ? preloadZoneConfig.zones[idx] : null;
+    return z ? getZoneShortTag(z, idx) : id;
+  });
+  return 'Zones: ' + tags.join(', ');
+}
 
 function renderZoneFilterChips() {
-  const strip = $('#preloadZoneChipStrip');
-  if (!strip.length || !preloadSession || !preloadSession.packages) return;
-  const pkgs = preloadSession.packages;
-  const zones = (preloadZoneConfig && preloadZoneConfig.zones) || [];
+  ensureActiveZoneConfig(false);
+  const btn = $('#manifestZonesDropdownBtn');
+  const lbl = $('#manifestZonesPillLabel');
+  const menu = $('#manifestZonesDropdownMenu');
+  if (!btn.length || !menu.length) return;
+
+  const isFiltered = preloadActiveZoneIds.size > 0;
+  btn.toggleClass('zone-active', isFiltered);
+  lbl.text(getActiveZonesShortSummary());
+
+  const pkgs = (preloadSession && Array.isArray(preloadSession.packages)) ? preloadSession.packages : [];
+  const zones = preloadZoneConfig.zones || [];
   const unassignedCount = pkgs.filter(p => !p.assignedZoneId || p.assignedZoneId === 'unassigned').length;
-  const allActive = preloadActiveZoneIds.size === 0;
-  let html = '<button type="button" class="zone-filter-chip ' + (allActive ? 'active' : '') + '" onclick="toggleZoneFilterChip(\'all\')">All Zones <span class="zone-driver-tag">(' + pkgs.length + ')</span></button>';
+  const remId = getActiveRemainderZoneId();
+
+  let html = '<div class="px-2 py-1 text-uppercase fw-bold text-muted" style="font-size:10px; letter-spacing:0.04em;">Filter View by Zone</div>';
+  html += '<button type="button" class="dropdown-item rounded-2 d-flex align-items-center justify-content-between py-1.5 px-2 ' + (!isFiltered ? 'fw-bold bg-light' : '') + '" onclick="toggleZoneFilterChip(\'all\')">' +
+    '<span>All Zones</span><span class="badge bg-secondary-subtle text-dark">' + pkgs.length + '</span></button>';
+
+  zones.forEach((z) => {
+    const cnt = pkgs.filter(p => p.assignedZoneId === z.id).length;
+    const active = preloadActiveZoneIds.has(z.id);
+    const drv = z.driverName ? ' · ' + escapeHtml(z.driverName) : '';
+    const remTag = (remId === z.id) ? ' <span class="badge bg-warning-subtle text-warning-emphasis border" style="font-size:9px;">Rem</span>' : '';
+    html += '<button type="button" class="dropdown-item rounded-2 d-flex align-items-center justify-content-between py-1.5 px-2 mt-0.5 ' + (active ? 'fw-bold bg-primary-subtle text-primary' : '') + '" onclick="toggleZoneFilterChip(\'' + z.id + '\')">' +
+      '<span class="d-flex align-items-center gap-1.5 text-truncate">' +
+        '<span style="width:9px;height:9px;border-radius:50%;background:' + z.color + ';flex-shrink:0;"></span>' +
+        '<span class="text-truncate">' + escapeHtml(z.name) + drv + '</span>' + remTag +
+      '</span>' +
+      '<span class="badge bg-light text-dark border ms-1">' + cnt + '</span>' +
+    '</button>';
+  });
+
+  if (unassignedCount > 0 || preloadActiveZoneIds.has('unassigned')) {
+    const uAct = preloadActiveZoneIds.has('unassigned');
+    html += '<button type="button" class="dropdown-item rounded-2 d-flex align-items-center justify-content-between py-1.5 px-2 mt-0.5 ' + (uAct ? 'fw-bold bg-warning-subtle text-dark' : '') + '" onclick="toggleZoneFilterChip(\'unassigned\')">' +
+      '<span>Unassigned</span><span class="badge bg-warning-subtle text-warning-emphasis">' + unassignedCount + '</span></button>';
+  }
+
+  html += '<hr class="dropdown-divider my-1.5">';
+  html += '<button type="button" class="dropdown-item rounded-2 py-1.5 px-2 fw-bold text-primary d-flex align-items-center gap-1.5" onclick="openRouteZonesWorkspace()">' +
+    '<i class="bi bi-sliders2"></i><span>Route Zones &amp; Streets...</span></button>';
+
+  menu.html(html);
+}
+
+function renderAuditZoneCheckboxes() {
+  ensureActiveZoneConfig(false);
+  const wrap = $('#auditZoneCheckboxesContainer');
+  if (!wrap.length) return;
+
+  const pkgs = (preloadSession && Array.isArray(preloadSession.packages)) ? preloadSession.packages : [];
+  const zones = preloadZoneConfig.zones || [];
+  const unassignedCount = pkgs.filter(p => !p.assignedZoneId || p.assignedZoneId === 'unassigned').length;
+  const allChecked = preloadActiveZoneIds.size === 0;
+  const remId = getActiveRemainderZoneId();
+
+  let html = '<label class="audit-zone-check-pill ' + (allChecked ? 'is-checked' : '') + '">' +
+    '<input type="checkbox" class="form-check-input mt-0" ' + (allChecked ? 'checked' : '') + ' onchange="onAuditZoneCheckboxToggle(\'all\', this.checked)">' +
+    '<span>All Zones (' + pkgs.length + ')</span></label>';
+
   zones.forEach(z => {
     const cnt = pkgs.filter(p => p.assignedZoneId === z.id).length;
-    const isActive = preloadActiveZoneIds.has(z.id);
+    const checked = preloadActiveZoneIds.has(z.id);
     const drv = z.driverName ? ' · ' + escapeHtml(z.driverName) : '';
-    const styleAttr = isActive ? 'style="background:' + z.color + ';color:#fff;" data-zone-color="' + z.color + '"' : '';
-    html += '<button type="button" class="zone-filter-chip ' + (isActive ? 'active' : '') + '" ' + styleAttr + ' onclick="toggleZoneFilterChip(\'' + z.id + '\')">' + escapeHtml(z.name) + '<span class="zone-driver-tag">' + drv + ' (' + cnt + ')</span></button>';
+    const rem = remId === z.id ? ' [Rem]' : '';
+    html += '<label class="audit-zone-check-pill ' + (checked ? 'is-checked' : '') + '">' +
+      '<input type="checkbox" class="form-check-input mt-0" ' + (checked ? 'checked' : '') + ' onchange="onAuditZoneCheckboxToggle(\'' + z.id + '\', this.checked)">' +
+      '<span style="width:8px;height:8px;border-radius:50%;background:' + z.color + ';display:inline-block;"></span>' +
+      '<span>' + escapeHtml(z.name + rem) + drv + ' (' + cnt + ')</span></label>';
   });
-  if (unassignedCount > 0) {
-    const isUnActive = preloadActiveZoneIds.has('unassigned');
-    html += '<button type="button" class="zone-filter-chip ' + (isUnActive ? 'active' : '') + '" onclick="toggleZoneFilterChip(\'unassigned\')">Unassigned <span class="zone-driver-tag">(' + unassignedCount + ')</span></button>';
+
+  if (unassignedCount > 0 || preloadActiveZoneIds.has('unassigned')) {
+    const uChecked = preloadActiveZoneIds.has('unassigned');
+    html += '<label class="audit-zone-check-pill ' + (uChecked ? 'is-checked' : '') + '">' +
+      '<input type="checkbox" class="form-check-input mt-0" ' + (uChecked ? 'checked' : '') + ' onchange="onAuditZoneCheckboxToggle(\'unassigned\', this.checked)">' +
+      '<span>Unassigned (' + unassignedCount + ')</span></label>';
   }
-  strip.html(html);
-  strip.css('display', 'flex');
+
+  wrap.html(html);
+}
+
+function onAuditZoneCheckboxToggle(zoneId) {
+  if (zoneId === 'all') {
+    preloadActiveZoneIds.clear();
+  } else {
+    if (preloadActiveZoneIds.has(zoneId)) preloadActiveZoneIds.delete(zoneId);
+    else preloadActiveZoneIds.add(zoneId);
+  }
+  savePreloadSession();
+  renderZoneFilterChips();
+  renderAuditZoneCheckboxes();
+  updatePreloadMetrics();
+  renderPreloadTable();
+
+  // Apply smart provenance default when toggling between All Zones vs Specific Zone(s)
+  const hasZoneSelection = preloadActiveZoneIds.size > 0;
+  const smartSource = (hasZoneSelection || currentAuditTarget === 'circuit' || currentAuditTarget === 'roadwarrior' || currentAuditTarget === 'xlsx')
+    ? 'all_scanned'
+    : 'local_only';
+  setAuditSourceMode(smartSource, true);
+  refreshPreExportAuditUI();
 }
 
 function copyPackageBarcode(barcode) {
@@ -7699,106 +7847,834 @@ function toggleZoneFilterChip(zoneId) {
   renderPreloadTable();
 }
 
-function renderRouteZonesSheet() {
-  const container = $('#routeZonesSheetBody');
-  if (!container.length) return;
-  const zones = (preloadZoneConfig && preloadZoneConfig.zones) || [];
-  const driverBarHtml = zones.map(z =>
-    '<div class="d-flex align-items-center gap-2 mb-2">' +
-      '<span style="width:10px;height:10px;border-radius:50%;background:' + z.color + ';flex-shrink:0;"></span>' +
-      '<span class="fw-bold small" style="min-width:74px;">' + escapeHtml(z.name) + '</span>' +
-      '<input type="text" class="form-control form-control-sm" placeholder="Today\'s Driver (e.g., Maria)" value="' + escapeHtml(z.driverName || '') + '" onchange="setZoneDriverAssignment(\'' + z.id + '\', this.value)">' +
-    '</div>'
-  ).join('');
-  const zoneOptionsHtml = zones.map(z => '<option value="' + z.id + '">' + escapeHtml(z.name) + (z.driverName ? ' (' + escapeHtml(z.driverName) + ')' : '') + '</option>').join('');
-  const zoneCardsHtml = zones.map(z => {
-    const streets = z.streets || [];
-    const streetsListHtml = streets.length ? streets.map((st, idx) =>
-      '<div class="zone-street-item mb-1">' +
-        '<span class="text-truncate">' + (idx + 1) + '. ' + escapeHtml(st) + '</span>' +
-        '<div class="d-flex align-items-center gap-1 flex-shrink-0">' +
-          '<button type="button" class="btn btn-sm btn-light py-0 px-1" onclick="moveZoneStreet(\'' + z.id + '\', ' + idx + ', -1)" ' + (idx === 0 ? 'disabled' : '') + '><i class="bi bi-arrow-up"></i></button>' +
-          '<button type="button" class="btn btn-sm btn-light py-0 px-1" onclick="moveZoneStreet(\'' + z.id + '\', ' + idx + ', 1)" ' + (idx === streets.length - 1 ? 'disabled' : '') + '><i class="bi bi-arrow-down"></i></button>' +
-          '<button type="button" class="btn btn-sm btn-outline-danger py-0 px-1" onclick="removeZoneStreet(\'' + z.id + '\', ' + idx + ')"><i class="bi bi-x"></i></button>' +
-        '</div>' +
-      '</div>'
-    ).join('') : '<div class="text-muted small py-1">No streets saved yet. Capture from Stop Range above or add below.</div>';
-    return '<div class="zone-card">' +
-      '<div class="d-flex align-items-center justify-content-between gap-2 mb-2">' +
-        '<div class="d-flex align-items-center gap-2 flex-grow-1">' +
-          '<span style="width:12px;height:12px;border-radius:50%;background:' + z.color + ';flex-shrink:0;"></span>' +
-          '<input type="text" class="form-control form-control-sm fw-bold" value="' + escapeHtml(z.name) + '" onchange="renameZoneInConfig(\'' + z.id + '\', this.value)">' +
-        '</div>' +
-        (zones.length > 1 ? '<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="deleteZoneFromConfig(\'' + z.id + '\')"><i class="bi bi-trash"></i></button>' : '') +
-      '</div>' +
-      '<div class="mb-2" style="max-height:150px;overflow-y:auto;">' + streetsListHtml + '</div>' +
-      '<div class="input-group input-group-sm">' +
-        '<input type="text" id="addStreetInput_' + z.id + '" class="form-control" placeholder="Add street (e.g. OAKWOOD DR)">' +
-        '<button type="button" class="btn btn-dark" onclick="addStreetToZoneFromInput(\'' + z.id + '\')">+ Add</button>' +
-      '</div>' +
-    '</div>';
-  }).join('');
-  container.html(
-    '<div class="mb-3 p-2 rounded-3 border bg-light"><div class="fw-bold small text-dark mb-2"><i class="bi bi-person-badge me-1 text-primary"></i>Today\'s Driver Assignments</div>' + driverBarHtml + '</div>' +
-    '<div class="mb-3 p-2 rounded-3 border bg-white"><div class="fw-bold small text-dark mb-1"><i class="bi bi-lightning-charge text-warning me-1"></i>1-Tap Capture Streets from Stop Range</div><div class="text-muted mb-2" style="font-size:11px;">Extract ordered street names from active manifest stops (e.g., 203 to 320).</div><div class="d-flex gap-2 mb-2"><input type="number" id="captureZoneStartSeq" class="form-control form-control-sm" placeholder="Start #"><input type="number" id="captureZoneEndSeq" class="form-control form-control-sm" placeholder="End #"></div><div class="d-flex gap-2"><select id="captureZoneTargetSelect" class="form-select form-select-sm">' + zoneOptionsHtml + '</select><button type="button" class="btn btn-sm btn-primary text-nowrap" onclick="captureStreetsFromStopRange()">Capture</button></div></div>' +
-    '<div class="d-flex align-items-center justify-content-between mb-2"><div class="fw-bold small text-dark">Configured Zones (' + zones.length + ')</div><button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" onclick="addZoneToConfig()">+ New Zone</button></div>' +
-    zoneCardsHtml
-  );
+function pulseRzSavedBadge(label) {
+  const pill = $('#rzSavedBadge');
+  $('#rzSavedBadgeText').text(label || 'Saved');
+  pill.addClass('is-pulsing');
+  setTimeout(() => pill.removeClass('is-pulsing'), 320);
 }
 
-function saveZonesAndRefresh() {
+async function openRouteZonesWorkspace() {
+  ensureActiveZoneConfig(true);
   applySpatialSlottingToSession();
-  persistUserPrefs();
-  savePreloadSession();
-  renderRouteZonesSheet();
+
+  const ws = document.getElementById('routeZonesWorkspace');
+  if (!ws) return;
+  ws.style.display = 'flex';
+  ws.setAttribute('aria-hidden', 'false');
+  document.body.style.overflow = 'hidden';
+
+  // Reset range inputs safely on open
+  $('#rzRangeStart').val('');
+  $('#rzRangeEnd').val('');
+  rzSelectedSource = (preloadSession && preloadSession.active && Array.isArray(preloadSession.packages) && preloadSession.packages.length)
+    ? 'active'
+    : 'all_saved';
+
+  await populateRzManifestSourceSelect();
+  populateRzZoneDropdowns();
+  renderAllRzWorkspaceSections();
+}
+
+function closeRouteZonesWorkspace() {
+  const ws = document.getElementById('routeZonesWorkspace');
+  if (ws) {
+    ws.style.display = 'none';
+    ws.setAttribute('aria-hidden', 'true');
+  }
+  document.body.style.overflow = '';
   renderZoneFilterChips();
   updatePreloadMetrics();
   renderPreloadTable();
 }
 
+function switchRzWorkspaceTab(tabName) {
+  rzCurrentTab = ['builder', 'memory', 'drivers'].includes(tabName) ? tabName : 'builder';
+  $('.rz-subnav-tab').removeClass('active');
+  $('.rz-pane').removeClass('is-active');
+
+  if (rzCurrentTab === 'memory') {
+    $('#rzTabBtnMemory').addClass('active');
+    $('#rzPaneMemory').addClass('is-active');
+  } else if (rzCurrentTab === 'drivers') {
+    $('#rzTabBtnDrivers').addClass('active');
+    $('#rzPaneDrivers').addClass('is-active');
+  } else {
+    $('#rzTabBtnBuilder').addClass('active');
+    $('#rzPaneBuilder').addClass('is-active');
+  }
+}
+
+async function populateRzManifestSourceSelect() {
+  const sel = $('#rzSourceSelect');
+  if (!sel.length) return;
+
+  rzCachedHistoryMap.clear();
+  try {
+    const localHistory = await idbGetAllHistory();
+    (localHistory || []).forEach(snap => {
+      if (snap && snap.sessionId) {
+        rzCachedHistoryMap.set(snap.sessionId, snap);
+      }
+    });
+  } catch (e) {}
+
+  (acedAuthState.cloudHistory || []).forEach(cSnap => {
+    if (cSnap && cSnap.sessionId && !rzCachedHistoryMap.has(cSnap.sessionId)) {
+      rzCachedHistoryMap.set(cSnap.sessionId, Object.assign({ cloudOnly: true }, cSnap));
+    }
+  });
+
+  const activeCount = (preloadSession && Array.isArray(preloadSession.packages)) ? preloadSession.packages.length : 0;
+  let optionsHtml = '<option value="active">Active Manifest (Today)' + (activeCount ? ' • ' + activeCount + ' pkgs' : ' • Empty') + '</option>';
+
+  const sortedSnaps = Array.from(rzCachedHistoryMap.values())
+    .filter(s => !(preloadSession && preloadSession.sessionId && s.sessionId === preloadSession.sessionId))
+    .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime());
+
+  sortedSnaps.forEach(snap => {
+    const dt = new Date(snap.updatedAt || snap.createdAt || Date.now());
+    const dateLbl = dt.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    const cnt = Number(snap.totalCount || (snap.packages && snap.packages.length) || 0);
+    const title = snap.routeName || snap.filename || 'Manifest';
+    optionsHtml += '<option value="' + escapeHtml(snap.sessionId) + '">' +
+      escapeHtml(dateLbl + ' — ' + title + ' • ' + cnt + ' pkgs') + '</option>';
+  });
+
+  if (sortedSnaps.length > 0 || activeCount > 0) {
+    optionsHtml += '<option value="all_saved">All Saved Manifests (Combined Street Pool)</option>';
+  }
+
+  if (rzSelectedSource !== 'active' && rzSelectedSource !== 'all_saved' && !rzCachedHistoryMap.has(rzSelectedSource)) {
+    rzSelectedSource = 'active';
+  }
+  sel.html(optionsHtml);
+  sel.val(rzSelectedSource);
+}
+
+function populateRzZoneDropdowns() {
+  ensureActiveZoneConfig(false);
+  const zones = preloadZoneConfig.zones || [];
+  if (!zones.length) return;
+
+  const prevRangeTarget = $('#rzRangeTargetZone').val();
+  const prevInvTarget = $('#rzInverseTargetZone').val();
+
+  const optsHtml = zones.map(z =>
+    '<option value="' + escapeHtml(z.id) + '">' +
+      escapeHtml(z.name) + (z.driverName ? ' (' + escapeHtml(z.driverName) + ')' : '') +
+    '</option>'
+  ).join('');
+
+  const rangeSel = $('#rzRangeTargetZone');
+  rangeSel.html(optsHtml);
+  if (prevRangeTarget && zones.some(z => z.id === prevRangeTarget)) {
+    rangeSel.val(prevRangeTarget);
+  } else {
+    rangeSel.val(zones[0].id); // Always default to zones[0].id (never blank!)
+  }
+
+  const invSel = $('#rzInverseTargetZone');
+  invSel.html(optsHtml);
+  if (prevInvTarget && zones.some(z => z.id === prevInvTarget)) {
+    invSel.val(prevInvTarget);
+  } else {
+    // Default inverse target to Zone B if available, else zones[0]
+    const defaultInv = zones[1] ? zones[1].id : zones[0].id;
+    invSel.val(defaultInv);
+  }
+}
+
+async function onRzManifestSourceChange(newSource) {
+  rzSelectedSource = newSource || 'active';
+
+  // Safety Reset: ALWAYS clear Start and End range inputs when switching manifest source
+  $('#rzRangeStart').val('');
+  $('#rzRangeEnd').val('');
+
+  // Fetch cloud snapshot packages on demand if user picked a cloud-only historical session
+  if (rzSelectedSource !== 'active' && rzSelectedSource !== 'all_saved') {
+    const snap = rzCachedHistoryMap.get(rzSelectedSource);
+    if (snap && (!Array.isArray(snap.packages) || !snap.packages.length)) {
+      try {
+        showToast('Loading historical manifest stops...', '');
+        const resp = await fetch(getApiBasePath() + '/session/' + encodeURIComponent(rzSelectedSource), {
+          method: 'GET',
+          headers: { 'x-aced-device-id': getOrCreateGuestDeviceId() },
+          credentials: 'same-origin'
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data && data.ok && data.session && Array.isArray(data.session.packages)) {
+            rzCachedHistoryMap.set(rzSelectedSource, data.session);
+          }
+        }
+      } catch (e) {}
+    }
+  }
+
+  renderRzBuilderPane();
+}
+
+function getPackagesForSelectedRzSource() {
+  if (rzSelectedSource === 'active') {
+    return (preloadSession && Array.isArray(preloadSession.packages)) ? preloadSession.packages : [];
+  }
+  if (rzSelectedSource !== 'all_saved') {
+    const snap = rzCachedHistoryMap.get(rzSelectedSource);
+    return (snap && Array.isArray(snap.packages)) ? snap.packages : [];
+  }
+  return [];
+}
+
+function findDirectZoneForStreet(normStreet) {
+  if (!normStreet) return null;
+  const zones = (preloadZoneConfig && preloadZoneConfig.zones) || [];
+  for (let i = 0; i < zones.length; i++) {
+    const z = zones[i];
+    if (Array.isArray(z.streets) && z.streets.includes(normStreet)) {
+      return z;
+    }
+  }
+  return null;
+}
+
+function formatInlineStopBadges(stopEntries) {
+  if (!stopEntries || !stopEntries.length) return '';
+  const uniqueLabels = [];
+  const seen = new Set();
+  stopEntries.forEach(e => {
+    if (!seen.has(e.label)) {
+      seen.add(e.label);
+      uniqueLabels.push(e);
+    }
+  });
+  if (uniqueLabels.length <= 3) {
+    return uniqueLabels.map(u => '#' + u.label).join(', ');
+  }
+  const firstLbl = uniqueLabels[0].label;
+  const lastLbl = uniqueLabels[uniqueLabels.length - 1].label;
+  return '#' + firstLbl + '–#' + lastLbl + ' (' + uniqueLabels.length + ')';
+}
+
+function extractUniqueStreetEntriesForCurrentSource() {
+  ensureActiveZoneConfig(false);
+
+  if (rzSelectedSource === 'all_saved') {
+    // Combined Mode: Aggregate unique streets across active + all saved sessions with manifest frequency
+    const streetMap = new Map(); // normStreet -> { street, manifestIds: Set, totalPkgs: number }
+    const sourcesToScan = [];
+    if (preloadSession && Array.isArray(preloadSession.packages) && preloadSession.packages.length) {
+      sourcesToScan.push({ id: preloadSession.sessionId || 'active_now', packages: preloadSession.packages });
+    }
+    rzCachedHistoryMap.forEach((snap, sId) => {
+      if (snap && Array.isArray(snap.packages) && snap.packages.length) {
+        if (!preloadSession || sId !== preloadSession.sessionId) {
+          sourcesToScan.push({ id: sId, packages: snap.packages });
+        }
+      }
+    });
+
+    sourcesToScan.forEach(src => {
+      src.packages.forEach(p => {
+        const addr = p.addressLine1 || p.primaryAddr || p.address || '';
+        const norm = p.normalizedStreet || (typeof StreetNormalizer !== 'undefined' ? StreetNormalizer.normalizeStreetAddress(addr).normalizedStreet : '');
+        if (!norm) return;
+        if (!streetMap.has(norm)) {
+          streetMap.set(norm, { street: norm, manifestIds: new Set(), totalPkgs: 0, stopNums: [], stopEntries: [], earliestStop: Infinity });
+        }
+        const rec = streetMap.get(norm);
+        rec.manifestIds.add(src.id);
+        rec.totalPkgs += 1;
+      });
+    });
+
+    return Array.from(streetMap.values()).sort((a, b) => {
+      const freqDiff = b.manifestIds.size - a.manifestIds.size;
+      if (freqDiff !== 0) return freqDiff;
+      return a.street.localeCompare(b.street);
+    });
+  }
+
+  // Single Manifest Mode (Active Manifest OR Individual Historical Manifest)
+  const pkgs = getPackagesForSelectedRzSource();
+  const streetMap = new Map();
+
+  pkgs.forEach((p, idx) => {
+    const addr = p.addressLine1 || p.primaryAddr || p.address || '';
+    const norm = p.normalizedStreet || (typeof StreetNormalizer !== 'undefined' ? StreetNormalizer.normalizeStreetAddress(addr).normalizedStreet : '');
+    if (!norm) return;
+
+    const seqParts = (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.parseSeqNoParts)
+      ? StreetNormalizer.parseSeqNoParts(p.rawSeqLabel || p.seq)
+      : { rawSeqLabel: String(p.seq || '?'), numericSeq: parseFloat(p.seq) };
+
+    const num = Number.isFinite(seqParts.numericSeq) ? seqParts.numericSeq : Infinity;
+    if (!streetMap.has(norm)) {
+      streetMap.set(norm, {
+        street: norm,
+        totalPkgs: 0,
+        earliestStop: num,
+        firstIndex: idx,
+        stopNums: [],
+        stopEntries: []
+      });
+    }
+    const rec = streetMap.get(norm);
+    rec.totalPkgs += 1;
+    if (num < rec.earliestStop) rec.earliestStop = num;
+    if (Number.isFinite(num)) {
+      rec.stopNums.push(num);
+      rec.stopEntries.push({ num, label: seqParts.rawSeqLabel });
+    }
+  });
+
+  const arr = Array.from(streetMap.values());
+  arr.forEach(r => {
+    r.stopEntries.sort((a, b) => a.num - b.num);
+  });
+
+  // Sort strictly by earliest stop number in that manifest (preserving route order)
+  arr.sort((a, b) => {
+    if (a.earliestStop !== b.earliestStop) return a.earliestStop - b.earliestStop;
+    return a.firstIndex - b.firstIndex;
+  });
+  return arr;
+}
+
+function getParsedRzRangeBounds() {
+  if (rzSelectedSource === 'all_saved') return null;
+  const rawStart = ($('#rzRangeStart').val() || '').trim();
+  const rawEnd = ($('#rzRangeEnd').val() || '').trim();
+  if (rawStart === '' || rawEnd === '') return null;
+  const s = parseFloat(rawStart);
+  const e = parseFloat(rawEnd);
+  if (!Number.isFinite(s) || !Number.isFinite(e)) return null;
+  return { minS: Math.min(s, e), maxS: Math.max(s, e) };
+}
+
+function doesStreetEntryMatchRange(entry, bounds) {
+  if (!bounds || !entry || !Array.isArray(entry.stopNums)) return false;
+  return entry.stopNums.some(n => n >= bounds.minS && n <= bounds.maxS);
+}
+
+function onRzRangePreviewInput() {
+  updateRzRangeButtonPreview();
+  renderRzStreetChecklist();
+}
+
+function updateRzRangeButtonPreview() {
+  const bounds = getParsedRzRangeBounds();
+  const btn = $('#rzRangeCaptureBtn');
+  const badge = $('#rzRangeMatchPreviewBadge');
+  if (!bounds) {
+    btn.text('Capture Streets');
+    badge.addClass('d-none');
+    return;
+  }
+  const allEntries = extractUniqueStreetEntriesForCurrentSource();
+  const matched = allEntries.filter(e => doesStreetEntryMatchRange(e, bounds));
+  btn.text('Capture (' + matched.length + ' street' + (matched.length === 1 ? '' : 's') + ')');
+  badge.text(matched.length + ' street' + (matched.length === 1 ? '' : 's') + ' in #' + bounds.minS + '–#' + bounds.maxS).removeClass('d-none');
+}
+
+function toggleRzUnassignedOnly() {
+  rzUnassignedOnly = !rzUnassignedOnly;
+  $('#rzUnassignedOnlyBtn').toggleClass('active', rzUnassignedOnly);
+  renderRzStreetChecklist();
+}
+
+function renderRzBuilderPane() {
+  const isCombined = rzSelectedSource === 'all_saved';
+  $('#rzRangeCaptureCard').toggleClass('d-none', isCombined);
+  $('#rzCombinedModeHint').toggleClass('d-none', !isCombined);
+
+  const allEntries = extractUniqueStreetEntriesForCurrentSource();
+  $('#rzSourceMetaBadge').text(allEntries.length + ' unique street' + (allEntries.length === 1 ? '' : 's'));
+
+  // Inverse Selection Card (Active Manifest + unassigned streets > 0)
+  const unassignedActiveEntries = rzSelectedSource === 'active'
+    ? allEntries.filter(e => !findDirectZoneForStreet(e.street))
+    : [];
+
+  if (rzSelectedSource === 'active' && unassignedActiveEntries.length > 0) {
+    $('#rzRemainingStreetsCount').text(unassignedActiveEntries.length);
+    $('#rzInverseAssignCard').removeClass('d-none');
+  } else {
+    $('#rzInverseAssignCard').addClass('d-none');
+  }
+
+  updateRzRangeButtonPreview();
+  renderRzStreetChecklist(allEntries);
+}
+
+function renderRzStreetChecklist(precomputedEntries) {
+  const container = $('#rzStreetChecklistContainer');
+  if (!container.length) return;
+
+  const entries = Array.isArray(precomputedEntries) ? precomputedEntries : extractUniqueStreetEntriesForCurrentSource();
+  const search = ($('#rzStreetSearchInput').val() || '').trim().toLowerCase();
+  const bounds = getParsedRzRangeBounds();
+  const zones = (preloadZoneConfig && preloadZoneConfig.zones) || [];
+  const remZoneId = getActiveRemainderZoneId();
+  const remZoneObj = remZoneId ? zones.find(z => z.id === remZoneId) : null;
+
+  const filtered = entries.filter(entry => {
+    const directZone = findDirectZoneForStreet(entry.street);
+    if (rzUnassignedOnly && directZone) return false;
+    if (search) {
+      const stopTxt = formatInlineStopBadges(entry.stopEntries).toLowerCase();
+      if (!entry.street.toLowerCase().includes(search) && !stopTxt.includes(search)) return false;
+    }
+    return true;
+  });
+
+  if (!entries.length) {
+    const emptyHint = rzSelectedSource === 'active'
+      ? 'No active manifest loaded yet. Upload a manifest or switch Manifest Source above to saved history.'
+      : 'No streets found in the selected manifest source.';
+    container.html('<div class="text-center py-4 px-3 text-muted small">' + escapeHtml(emptyHint) + '</div>');
+    return;
+  }
+
+  if (!filtered.length) {
+    container.html('<div class="text-center py-4 px-3 text-muted small">' +
+      (rzUnassignedOnly ? 'All streets in this view are assigned to a Zone! Tap "Unassigned Only" above to view all streets.' : 'No streets match your search.') +
+    '</div>');
+    return;
+  }
+
+  const rowsHtml = filtered.map(entry => {
+    const directZone = findDirectZoneForStreet(entry.street);
+    const inRange = doesStreetEntryMatchRange(entry, bounds);
+
+    let metaHtml = '';
+    if (rzSelectedSource === 'all_saved') {
+      const mCnt = entry.manifestIds ? entry.manifestIds.size : 1;
+      metaHtml += '<span class="rz-stop-badge">Seen in ' + mCnt + ' manifest' + (mCnt === 1 ? '' : 's') + '</span>';
+      metaHtml += '<span class="rz-pkg-count">' + entry.totalPkgs + ' total pkgs</span>';
+    } else {
+      const stopBadgeTxt = formatInlineStopBadges(entry.stopEntries);
+      if (stopBadgeTxt) {
+        metaHtml += '<span class="rz-stop-badge">' + escapeHtml(stopBadgeTxt) + '</span>';
+      }
+      metaHtml += '<span class="rz-pkg-count">' + entry.totalPkgs + ' pkg' + (entry.totalPkgs === 1 ? '' : 's') + '</span>';
+    }
+
+    if (inRange) {
+      metaHtml += '<span class="badge bg-warning text-dark" style="font-size:9.5px;">In Range</span>';
+    }
+
+    if (directZone) {
+      metaHtml += '<span class="pkg-zone-pill" style="border-color:' + directZone.color + '55;color:' + directZone.color + ';">' + escapeHtml(directZone.name) + '</span>';
+    } else if (rzSelectedSource === 'active' && remZoneObj) {
+      metaHtml += '<span class="pkg-zone-pill" style="border-color:' + remZoneObj.color + '55;color:' + remZoneObj.color + ';">Remainder → ' + escapeHtml(remZoneObj.name) + '</span>';
+    }
+
+    const safeStreetJs = entry.street.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const zoneBtnsHtml = zones.map((z, zIdx) => {
+      const tag = getZoneShortTag(z, zIdx);
+      const isCurr = directZone && directZone.id === z.id;
+      const btnStyle = isCurr
+        ? 'background:' + z.color + ';border-color:' + z.color + ';color:#fff;'
+        : 'border-color:' + z.color + '66;color:' + z.color + ';';
+      return '<button type="button" class="rz-zone-tap-btn ' + (isCurr ? 'is-assigned' : '') + '" style="' + btnStyle + '" onclick="assignSingleStreetToZone(\'' + safeStreetJs + '\', \'' + z.id + '\')" title="Assign to ' + escapeHtml(z.name) + '">' +
+        escapeHtml(tag) + '</button>';
+    }).join('');
+
+    return '<div class="rz-street-row ' + (inRange ? 'is-range-match' : '') + '">' +
+      '<div class="rz-street-info">' +
+        '<div class="rz-street-name">' + escapeHtml(entry.street) + '</div>' +
+        '<div class="rz-street-sub">' + metaHtml + '</div>' +
+      '</div>' +
+      '<div class="rz-quick-btns">' + zoneBtnsHtml + '</div>' +
+    '</div>';
+  }).join('');
+
+  container.html(rowsHtml);
+}
+
+function assignSingleStreetToZone(streetNorm, targetZoneId) {
+  ensureActiveZoneConfig(false);
+  const norm = String(streetNorm || '').trim().toUpperCase();
+  if (!norm) return;
+
+  const zones = preloadZoneConfig.zones || [];
+  const targetZone = zones.find(z => z.id === targetZoneId);
+  if (!targetZone) {
+    showToast('Select a valid target zone', 'warn');
+    return;
+  }
+
+  // Remove from any other zone if moving, or deduplicate in target zone
+  zones.forEach(z => {
+    if (z.id !== targetZoneId && Array.isArray(z.streets)) {
+      const idx = z.streets.indexOf(norm);
+      if (idx !== -1) z.streets.splice(idx, 1);
+    }
+  });
+
+  if (!targetZone.streets.includes(norm)) {
+    targetZone.streets.push(norm);
+  }
+
+  saveZonesAndRefresh('Assigned ' + norm + ' → ' + targetZone.name + ' (' + targetZone.streets.length + ' total)');
+}
+
+function captureStreetsFromStopRange() {
+  ensureActiveZoneConfig(true);
+  if (rzSelectedSource === 'all_saved') {
+    showToast('Select a single manifest first to capture by stop range', 'warn');
+    return;
+  }
+
+  const bounds = getParsedRzRangeBounds();
+  if (!bounds) {
+    showToast('Enter valid Start # and End # stop numbers first', 'warn');
+    return;
+  }
+
+  const zones = preloadZoneConfig.zones || [];
+  const targetId = $('#rzRangeTargetZone').val() || (zones[0] && zones[0].id);
+  const targetZone = zones.find(z => z.id === targetId) || zones[0];
+  if (!targetZone) {
+    showToast('No zone available — tap + Zone first', 'err');
+    return;
+  }
+
+  const entries = extractUniqueStreetEntriesForCurrentSource();
+  const matching = entries.filter(e => doesStreetEntryMatchRange(e, bounds));
+
+  if (!matching.length) {
+    showToast('No streets found in stops ' + bounds.minS + '–' + bounds.maxS, 'warn');
+    return;
+  }
+
+  let newlyAdded = 0;
+  matching.forEach(entry => {
+    // Move/deduplicate cleanly into targetZone in exact route stop order
+    zones.forEach(z => {
+      if (z.id !== targetZone.id && Array.isArray(z.streets)) {
+        const prevIdx = z.streets.indexOf(entry.street);
+        if (prevIdx !== -1) z.streets.splice(prevIdx, 1);
+      }
+    });
+    if (!targetZone.streets.includes(entry.street)) {
+      targetZone.streets.push(entry.street);
+      newlyAdded++;
+    }
+  });
+
+  $('#rzRangeStart').val('');
+  $('#rzRangeEnd').val('');
+  saveZonesAndRefresh(
+    newlyAdded > 0
+      ? ('Added ' + newlyAdded + ' street' + (newlyAdded === 1 ? '' : 's') + ' to ' + targetZone.name + ' (' + targetZone.streets.length + ' total)')
+      : ('All ' + matching.length + ' street(s) in #' + bounds.minS + '–#' + bounds.maxS + ' already in ' + targetZone.name)
+  );
+}
+
+function applyInverseRemainingZones() {
+  ensureActiveZoneConfig(true);
+  if (rzSelectedSource !== 'active' || !preloadSession || !Array.isArray(preloadSession.packages) || !preloadSession.packages.length) {
+    showToast('Switch to Active Manifest (Today) to assign remaining streets', 'warn');
+    return;
+  }
+
+  const zones = preloadZoneConfig.zones || [];
+  const targetId = $('#rzInverseTargetZone').val() || (zones[0] && zones[0].id);
+  const targetZone = zones.find(z => z.id === targetId);
+  if (!targetZone) {
+    showToast('Select a valid target zone', 'warn');
+    return;
+  }
+
+  const mode = $('#rzInverseModeSelect').val() || 'today_only';
+  const entries = extractUniqueStreetEntriesForCurrentSource();
+  const unassigned = entries.filter(e => !findDirectZoneForStreet(e.street));
+
+  if (!unassigned.length) {
+    showToast('0 unassigned streets remain in today\'s manifest', 'warn');
+    return;
+  }
+
+  if (mode === 'save_memory') {
+    let added = 0;
+    unassigned.forEach(entry => {
+      if (!targetZone.streets.includes(entry.street)) {
+        targetZone.streets.push(entry.street);
+        added++;
+      }
+    });
+    saveZonesAndRefresh('Saved ' + added + ' remaining street(s) in route order to ' + targetZone.name + ' (' + targetZone.streets.length + ' total)');
+  } else {
+    // Today's Split Only: mark targetZone as active session Remainder Zone without bloating permanent street memory
+    preloadSession.sessionRemainderZoneId = targetZone.id;
+    zones.forEach(z => { z.isRemainderZone = (z.id === targetZone.id); });
+    saveZonesAndRefresh(targetZone.name + ' set as Remainder Zone (' + unassigned.length + ' remaining streets routed for today)');
+  }
+}
+
+function toggleZoneRemainderMode(zoneId, enabled) {
+  ensureActiveZoneConfig(false);
+  const zones = preloadZoneConfig.zones || [];
+  zones.forEach(z => {
+    z.isRemainderZone = (enabled && z.id === zoneId);
+  });
+  if (preloadSession) {
+    preloadSession.sessionRemainderZoneId = enabled ? zoneId : '';
+  }
+  const targetZ = zones.find(z => z.id === zoneId);
+  const msg = enabled && targetZ
+    ? (targetZ.name + ' active as Catch-All Remainder Zone')
+    : 'Remainder Catch-All Zone disabled';
+  saveZonesAndRefresh(msg);
+}
+
+function renderRzZoneMemoryCards() {
+  ensureActiveZoneConfig(false);
+  const container = $('#rzZoneMemoryCards');
+  if (!container.length) return;
+
+  const zones = preloadZoneConfig.zones || [];
+  const remId = getActiveRemainderZoneId();
+  const totalStreets = zones.reduce((sum, z) => sum + ((z.streets && z.streets.length) || 0), 0);
+  $('#rzMemoryTotalBadge').text(totalStreets);
+
+  const html = zones.map(z => {
+    const streets = z.streets || [];
+    const isExpanded = rzExpandedZoneIds.has(z.id);
+    const isRem = remId === z.id;
+
+    const streetsHtml = streets.length
+      ? streets.map((st, idx) =>
+          '<div class="zone-street-item mb-1">' +
+            '<span class="text-truncate"><span class="text-muted mono me-1">' + (idx + 1) + '.</span>' + escapeHtml(st) + '</span>' +
+            '<div class="d-flex align-items-center gap-1 flex-shrink-0">' +
+              '<button type="button" class="btn btn-sm btn-light py-0 px-1.5 border" onclick="moveZoneStreet(\'' + z.id + '\', ' + idx + ', -1)" ' + (idx === 0 ? 'disabled' : '') + ' title="Move up"><i class="bi bi-arrow-up"></i></button>' +
+              '<button type="button" class="btn btn-sm btn-light py-0 px-1.5 border" onclick="moveZoneStreet(\'' + z.id + '\', ' + idx + ', 1)" ' + (idx === streets.length - 1 ? 'disabled' : '') + ' title="Move down"><i class="bi bi-arrow-down"></i></button>' +
+              '<button type="button" class="btn btn-sm btn-outline-danger py-0 px-1.5" onclick="removeZoneStreet(\'' + z.id + '\', ' + idx + ')" title="Remove street"><i class="bi bi-x-lg"></i></button>' +
+            '</div>' +
+          '</div>'
+        ).join('')
+      : '<div class="text-muted small py-2 text-center bg-white rounded border">No permanent streets saved in ' + escapeHtml(z.name) + ' yet.</div>';
+
+    return '<div class="rz-card mb-2.5">' +
+      '<div class="d-flex align-items-center justify-content-between gap-2">' +
+        '<div class="d-flex align-items-center gap-2 flex-grow-1 min-w-0">' +
+          '<span style="width:12px;height:12px;border-radius:50%;background:' + z.color + ';flex-shrink:0;"></span>' +
+          '<input type="text" class="form-control form-control-sm fw-bold" style="max-width:140px;" value="' + escapeHtml(z.name) + '" onchange="renameZoneInConfig(\'' + z.id + '\', this.value)">' +
+          '<span class="badge bg-light text-dark border">' + streets.length + ' st</span>' +
+          (isRem ? '<span class="badge bg-warning-subtle text-warning-emphasis border">Remainder</span>' : '') +
+        '</div>' +
+        '<div class="d-flex align-items-center gap-1 flex-shrink-0">' +
+          '<button type="button" class="btn btn-sm btn-light border py-0.5 px-2" onclick="toggleRzZoneCardExpand(\'' + z.id + '\')">' +
+            '<i class="bi bi-chevron-' + (isExpanded ? 'up' : 'down') + '"></i>' +
+          '</button>' +
+          (zones.length > 1 ? '<button type="button" class="btn btn-sm btn-outline-danger py-0.5 px-2" onclick="deleteZoneFromConfig(\'' + z.id + '\')" title="Delete Zone"><i class="bi bi-trash"></i></button>' : '') +
+        '</div>' +
+      '</div>' +
+      (isExpanded
+        ? '<div class="mt-2.5 pt-2 border-top">' +
+            '<div class="input-group input-group-sm mb-2">' +
+              '<input type="text" id="addStreetInput_' + z.id + '" class="form-control" placeholder="Add street manually (e.g. OAKWOOD DR)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();addStreetToZoneFromInput(\'' + z.id + '\');}">' +
+              '<button type="button" class="btn btn-dark fw-bold" onclick="addStreetToZoneFromInput(\'' + z.id + '\')">+ Add</button>' +
+            '</div>' +
+            '<div style="max-height:220px;overflow-y:auto;">' + streetsHtml + '</div>' +
+          '</div>'
+        : '') +
+    '</div>';
+  }).join('');
+
+  container.html(html);
+}
+
+function toggleRzZoneCardExpand(zoneId) {
+  if (rzExpandedZoneIds.has(zoneId)) rzExpandedZoneIds.delete(zoneId);
+  else rzExpandedZoneIds.add(zoneId);
+  renderRzZoneMemoryCards();
+}
+
+function renderRzDriverAssignmentCards() {
+  ensureActiveZoneConfig(false);
+  const container = $('#rzDriverAssignmentCards');
+  if (!container.length) return;
+
+  const zones = preloadZoneConfig.zones || [];
+  const remId = getActiveRemainderZoneId();
+  const pkgs = (preloadSession && Array.isArray(preloadSession.packages)) ? preloadSession.packages : [];
+
+  const html = zones.map(z => {
+    const isRem = remId === z.id;
+    const stopCnt = pkgs.filter(p => p.assignedZoneId === z.id).length;
+
+    return '<div class="rz-card mb-2.5">' +
+      '<div class="d-flex align-items-center justify-content-between gap-2 mb-2">' +
+        '<div class="d-flex align-items-center gap-2">' +
+          '<span style="width:12px;height:12px;border-radius:50%;background:' + z.color + ';flex-shrink:0;"></span>' +
+          '<strong class="text-dark" style="font-size:13.5px;">' + escapeHtml(z.name) + '</strong>' +
+          '<span class="badge bg-light text-secondary border">' + stopCnt + ' stops today</span>' +
+        '</div>' +
+        '<div class="form-check form-switch mb-0">' +
+          '<input class="form-check-input" type="checkbox" role="switch" id="remSwitch_' + z.id + '" ' + (isRem ? 'checked' : '') + ' onchange="toggleZoneRemainderMode(\'' + z.id + '\', this.checked)">' +
+          '<label class="form-check-label small fw-bold ' + (isRem ? 'text-primary' : 'text-muted') + '" for="remSwitch_' + z.id + '" style="font-size:11.5px;">Remainder / Catch-All</label>' +
+        '</div>' +
+      '</div>' +
+      '<div class="d-flex align-items-center gap-2 mb-1.5">' +
+        '<input type="text" class="form-control form-control-sm fw-semibold" id="drvInput_' + z.id + '" placeholder="Today\'s Driver Name (e.g., Maria, Avis)" value="' + escapeHtml(z.driverName || '') + '" onchange="setZoneDriverAssignment(\'' + z.id + '\', this.value)">' +
+      '</div>' +
+      '<div class="d-flex align-items-center gap-1.5 flex-wrap">' +
+        '<span class="text-muted" style="font-size:10.5px;">Quick Assign:</span>' +
+        '<button type="button" class="btn btn-sm btn-light border py-0 px-2 fw-semibold" style="font-size:11px;" onclick="setZoneDriverAssignment(\'' + z.id + '\', \'Maria\')">Maria</button>' +
+        '<button type="button" class="btn btn-sm btn-light border py-0 px-2 fw-semibold" style="font-size:11px;" onclick="setZoneDriverAssignment(\'' + z.id + '\', \'Avis\')">Avis</button>' +
+        (z.driverName ? '<button type="button" class="btn btn-sm btn-link text-danger py-0 px-1 text-decoration-none" style="font-size:11px;" onclick="setZoneDriverAssignment(\'' + z.id + '\', \'\')">Clear</button>' : '') +
+      '</div>' +
+    '</div>';
+  }).join('');
+
+  container.html(html);
+}
+
+function renderAllRzWorkspaceSections() {
+  populateRzZoneDropdowns();
+  renderRzBuilderPane();
+  renderRzZoneMemoryCards();
+  renderRzDriverAssignmentCards();
+}
+
+function renderRouteZonesSheet() {
+  renderAllRzWorkspaceSections();
+}
+
+function saveZonesAndRefresh(toastMsg) {
+  ensureActiveZoneConfig(false);
+  applySpatialSlottingToSession();
+  persistUserPrefs();
+  savePreloadSession();
+  renderAllRzWorkspaceSections();
+  renderZoneFilterChips();
+  renderAuditZoneCheckboxes();
+  updatePreloadMetrics();
+  renderPreloadTable();
+  pulseRzSavedBadge('Saved');
+  if (toastMsg) {
+    showToast(toastMsg, 'ok');
+  }
+}
+
+function reslotActiveManifestNow() {
+  if (!preloadSession || !Array.isArray(preloadSession.packages) || !preloadSession.packages.length) {
+    showToast('No active manifest loaded to re-slot', 'warn');
+    return;
+  }
+  applySpatialSlottingToSession();
+  savePreloadSession();
+  renderAllRzWorkspaceSections();
+  renderZoneFilterChips();
+  updatePreloadMetrics();
+  renderPreloadTable();
+  pulseRzSavedBadge('Re-Slotted');
+  const slottedCnt = preloadSession.packages.filter(p => p.slotType === 'same_street' || p.slotType === 'zone_order').length;
+  showToast('Re-slotted ' + preloadSession.packages.length + ' stops (' + slottedCnt + ' spatially anchored)', 'ok');
+}
+
 function setZoneDriverAssignment(zoneId, driverName) {
+  ensureActiveZoneConfig(false);
   const z = (preloadZoneConfig.zones || []).find(x => x.id === zoneId);
   if (!z) return;
   z.driverName = String(driverName || '').trim();
-  saveZonesAndRefresh();
+  saveZonesAndRefresh(z.driverName ? (z.name + ' assigned to ' + z.driverName) : ('Cleared driver for ' + z.name));
 }
 
 function renameZoneInConfig(zoneId, newName) {
+  ensureActiveZoneConfig(false);
   const z = (preloadZoneConfig.zones || []).find(x => x.id === zoneId);
-  if (!z || !String(newName || '').trim()) return;
-  z.name = String(newName).trim();
-  saveZonesAndRefresh();
+  const trimmed = String(newName || '').trim();
+  if (!z || !trimmed) {
+    showToast('Zone name cannot be empty', 'warn');
+    renderRzZoneMemoryCards();
+    return;
+  }
+  z.name = trimmed;
+  const shortMatch = trimmed.match(/^Zone\s+([A-Z0-9]{1,3})$/i);
+  z.shortLabel = shortMatch ? shortMatch[1].toUpperCase() : trimmed.slice(0, 3).toUpperCase();
+  saveZonesAndRefresh('Renamed to ' + z.name);
 }
 
 function addZoneToConfig() {
-  const palette = ['#2563EB', '#7C3AED', '#059669', '#D97706', '#DC2626', '#0891B2'];
+  ensureActiveZoneConfig(false);
+  const palette = ['#ec4899', '#8b5cf6', '#3b82f6', '#10b981', '#f59e0b', '#ef4444'];
   const idx = (preloadZoneConfig.zones || []).length;
-  const id = 'zone_' + Date.now().toString(36);
-  preloadZoneConfig.zones.push({ id, name: 'Zone ' + String.fromCharCode(65 + (idx % 26)), color: palette[idx % palette.length], driverName: '', streets: [] });
-  saveZonesAndRefresh();
+  const letter = String.fromCharCode(65 + (idx % 26));
+  const id = 'zone_' + letter.toLowerCase() + '_' + Date.now().toString(36).slice(-3);
+  const newZ = {
+    id,
+    name: 'Zone ' + letter,
+    shortLabel: letter,
+    color: palette[idx % palette.length],
+    driverName: '',
+    isRemainderZone: false,
+    streets: []
+  };
+  preloadZoneConfig.zones.push(newZ);
+  rzExpandedZoneIds.add(id);
+  saveZonesAndRefresh('Created ' + newZ.name);
+  switchRzWorkspaceTab('memory');
+}
+
+function addNewCustomZone() {
+  addZoneToConfig();
 }
 
 function deleteZoneFromConfig(zoneId) {
-  if (!preloadZoneConfig.zones || preloadZoneConfig.zones.length <= 1) return;
+  ensureActiveZoneConfig(false);
+  if (!preloadZoneConfig.zones || preloadZoneConfig.zones.length <= 1) {
+    showToast('At least one zone must remain configured', 'warn');
+    return;
+  }
+  const target = preloadZoneConfig.zones.find(z => z.id === zoneId);
   preloadZoneConfig.zones = preloadZoneConfig.zones.filter(z => z.id !== zoneId);
   preloadActiveZoneIds.delete(zoneId);
-  saveZonesAndRefresh();
+  if (preloadSession && preloadSession.sessionRemainderZoneId === zoneId) {
+    preloadSession.sessionRemainderZoneId = '';
+  }
+  saveZonesAndRefresh('Removed ' + (target ? target.name : 'Zone'));
 }
 
 function addStreetToZoneFromInput(zoneId) {
+  ensureActiveZoneConfig(false);
   const input = document.getElementById('addStreetInput_' + zoneId);
   if (!input) return;
   const raw = input.value.trim();
-  if (!raw) return;
-  const norm = (typeof StreetNormalizer !== 'undefined') ? StreetNormalizer.normalizeStreetAddress(raw).normalizedStreet : raw.toUpperCase();
+  if (!raw) {
+    showToast('Type a street name first', 'warn');
+    return;
+  }
+  const norm = (typeof StreetNormalizer !== 'undefined')
+    ? (StreetNormalizer.normalizeStreetAddress(raw).normalizedStreet || raw.toUpperCase())
+    : raw.toUpperCase();
   const z = (preloadZoneConfig.zones || []).find(x => x.id === zoneId);
   if (!z) return;
-  if (!z.streets.includes(norm)) z.streets.push(norm);
+
+  if (z.streets.includes(norm)) {
+    input.value = '';
+    showToast(norm + ' is already in ' + z.name, 'warn');
+    return;
+  }
+  // Remove from other zones if reassigning
+  preloadZoneConfig.zones.forEach(other => {
+    if (other.id !== zoneId && Array.isArray(other.streets)) {
+      const i = other.streets.indexOf(norm);
+      if (i !== -1) other.streets.splice(i, 1);
+    }
+  });
+  z.streets.push(norm);
   input.value = '';
-  saveZonesAndRefresh();
+  saveZonesAndRefresh('Added ' + norm + ' to ' + z.name + ' (' + z.streets.length + ' total)');
 }
 
 function moveZoneStreet(zoneId, idx, dir) {
+  ensureActiveZoneConfig(false);
   const z = (preloadZoneConfig.zones || []).find(x => x.id === zoneId);
   if (!z || !z.streets) return;
   const target = idx + dir;
@@ -7806,38 +8682,19 @@ function moveZoneStreet(zoneId, idx, dir) {
   const tmp = z.streets[idx];
   z.streets[idx] = z.streets[target];
   z.streets[target] = tmp;
-  saveZonesAndRefresh();
+  saveZonesAndRefresh('Updated street order in ' + z.name);
 }
 
 function removeZoneStreet(zoneId, idx) {
+  ensureActiveZoneConfig(false);
   const z = (preloadZoneConfig.zones || []).find(x => x.id === zoneId);
   if (!z || !z.streets) return;
-  z.streets.splice(idx, 1);
-  saveZonesAndRefresh();
-}
-
-function captureStreetsFromStopRange() {
-  if (!preloadSession || !preloadSession.packages) return;
-  const startSeq = parseFloat($('#captureZoneStartSeq').val());
-  const endSeq = parseFloat($('#captureZoneEndSeq').val());
-  const targetId = $('#captureZoneTargetSelect').val();
-  if (!Number.isFinite(startSeq) || !Number.isFinite(endSeq)) { showToast('Enter valid Start # and End # stops', 'warn'); return; }
-  const minS = Math.min(startSeq, endSeq), maxS = Math.max(startSeq, endSeq);
-  const z = (preloadZoneConfig.zones || []).find(x => x.id === targetId);
-  if (!z) return;
-  const sorted = sortPackagesBySequenceNumeric(preloadSession.packages);
-  let addedCount = 0;
-  sorted.forEach(p => {
-    const num = parseFloat(p.seq);
-    if (Number.isFinite(num) && num >= minS && num <= maxS && p.normalizedStreet) {
-      if (!z.streets.includes(p.normalizedStreet)) { z.streets.push(p.normalizedStreet); addedCount++; }
-    }
-  });
-  saveZonesAndRefresh();
-  showToast('Captured ' + addedCount + ' street(s) into ' + z.name, 'ok');
+  const removed = z.streets.splice(idx, 1)[0];
+  saveZonesAndRefresh('Removed ' + (removed || 'street') + ' from ' + z.name);
 }
 
 function openAssignStreetToZoneModal(pkgId) {
+  ensureActiveZoneConfig(true);
   if (!preloadSession || !preloadSession.packages) return;
   const pkg = preloadSession.packages.find(p => p.id === pkgId);
   if (!pkg) return;
@@ -7845,8 +8702,9 @@ function openAssignStreetToZoneModal(pkgId) {
   $('#assignStreetLabelText').text(pkg.normalizedStreet || pkg.cardAddress || pkg.address);
   const zones = (preloadZoneConfig && preloadZoneConfig.zones) || [];
   $('#assignStreetZoneButtons').html(zones.map(z =>
-    '<button type="button" class="btn btn-sm text-start fw-bold border" style="border-left:4px solid ' + z.color + ' !important;" onclick="confirmAssignStreetToZone(\'' + z.id + '\')">' +
-      escapeHtml(z.name) + (z.driverName ? ' <span class="text-muted fw-normal">(' + escapeHtml(z.driverName) + ')</span>' : '') +
+    '<button type="button" class="btn btn-sm text-start fw-bold border d-flex justify-content-between align-items-center" style="border-left:4px solid ' + z.color + ' !important;" onclick="confirmAssignStreetToZone(\'' + z.id + '\')">' +
+      '<span>' + escapeHtml(z.name) + (z.driverName ? ' <span class="text-muted fw-normal">(' + escapeHtml(z.driverName) + ')</span>' : '') + '</span>' +
+      '<span class="badge bg-light text-muted border">' + ((z.streets && z.streets.length) || 0) + ' st</span>' +
     '</button>'
   ).join(''));
   if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
@@ -7855,13 +8713,12 @@ function openAssignStreetToZoneModal(pkgId) {
 }
 
 function confirmAssignStreetToZone(zoneId) {
+  ensureActiveZoneConfig(false);
   if (!pendingAssignZonePkgId || !preloadSession || !preloadSession.packages) return;
   const pkg = preloadSession.packages.find(p => p.id === pendingAssignZonePkgId);
   const z = (preloadZoneConfig.zones || []).find(x => x.id === zoneId);
   if (pkg && z && pkg.normalizedStreet) {
-    if (!z.streets.includes(pkg.normalizedStreet)) z.streets.push(pkg.normalizedStreet);
-    saveZonesAndRefresh();
-    showToast('Assigned ' + pkg.normalizedStreet + ' to ' + z.name, 'ok');
+    assignSingleStreetToZone(pkg.normalizedStreet, zoneId);
   }
   pendingAssignZonePkgId = null;
   if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
