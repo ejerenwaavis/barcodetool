@@ -1029,6 +1029,265 @@
     };
   }
 
+
+  /* ------------------------------------------------------------------------
+     4. Shared 2-Column PDF Label Sheet Generator (Bulk Task & Scan Tab)
+        Strict innerCardWidth wrapping, dynamic card height, quiet-zone bars
+     ------------------------------------------------------------------------ */
+
+  function stripRedundantLabelPrefix(str) {
+    return String(str || '').trim().replace(/^Label\s*#?\s*\d+\s*(?:[\u00B7\u2022·|:\-]+\s*)?/i, '').trim();
+  }
+
+  function normalizePdfLabelItem(rawItem, index) {
+    if (!rawItem) return null;
+    let tracking = '';
+    let streetAddress = '';
+    let seqText = '';
+    let recipientName = '';
+
+    if (typeof rawItem === 'string') {
+      const trimmed = rawItem.trim();
+      if (!trimmed) return null;
+      if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+        try {
+          return normalizePdfLabelItem(JSON.parse(trimmed), index);
+        } catch (e) {}
+      }
+      if (trimmed.includes('|') && (trimmed.indexOf(',') === -1 || trimmed.indexOf('|') < trimmed.indexOf(','))) {
+        const rawParts = trimmed.split('|').map(s => s.trim()).filter(Boolean);
+        tracking = (rawParts[0] || '').toUpperCase();
+        const rest = rawParts.slice(1).map(stripRedundantLabelPrefix).filter(Boolean);
+        if (rest.length && /^(?:seq|stop)\s*#/i.test(rest[0])) {
+          seqText = rest[0].replace(/^stop/i, 'Seq');
+          streetAddress = rest[1] || '';
+          recipientName = rest.slice(2).join(' · ');
+        } else {
+          streetAddress = rest[0] || '';
+          recipientName = rest.slice(1).join(' · ');
+        }
+      } else {
+        const commaIdx = trimmed.indexOf(',');
+        if (commaIdx !== -1) {
+          tracking = trimmed.slice(0, commaIdx).trim().toUpperCase();
+          const meta = trimmed.slice(commaIdx + 1).trim();
+          const pParts = meta.split('|').map(stripRedundantLabelPrefix).filter(Boolean);
+          if (pParts.length && /^(?:seq|stop)\s*#/i.test(pParts[0])) {
+            seqText = pParts[0].replace(/^stop/i, 'Seq');
+            streetAddress = pParts[1] || '';
+            recipientName = pParts.slice(2).join(' · ');
+          } else {
+            streetAddress = pParts[0] || '';
+            recipientName = pParts.slice(1).join(' · ');
+          }
+        } else {
+          tracking = trimmed.toUpperCase();
+        }
+      }
+    } else if (typeof rawItem === 'object') {
+      tracking = String(rawItem.trackingNumber || rawItem.tracking || rawItem.barcode || '').trim().toUpperCase();
+      const rawSeq = String(rawItem.seqLabel || rawItem.rawSeqLabel || rawItem.seq || '').trim();
+      if (rawSeq && rawSeq !== '?' && rawSeq !== 'null' && rawSeq !== 'undefined') {
+        const cleanedSeq = stripRedundantLabelPrefix(rawSeq);
+        if (cleanedSeq) {
+          seqText = /^(?:seq|stop)\s*#/i.test(cleanedSeq) ? cleanedSeq.replace(/^stop/i, 'Seq') : ('Seq #' + cleanedSeq);
+        }
+      }
+      const csz = [rawItem.city, rawItem.state, rawItem.zip].filter(Boolean).join(' ').trim();
+      const baseAddr = stripRedundantLabelPrefix(rawItem.streetAddress || rawItem.addrLabel || rawItem.addressLine1 || rawItem.address || '');
+      streetAddress = (baseAddr && csz && !baseAddr.toUpperCase().includes(csz.toUpperCase()))
+        ? (baseAddr + ', ' + csz)
+        : (baseAddr || csz);
+      recipientName = stripRedundantLabelPrefix(rawItem.recipientName || rawItem.recipient || rawItem.clientName || '');
+    }
+
+    if (!tracking) return null;
+
+    seqText = stripRedundantLabelPrefix(seqText);
+    recipientName = stripRedundantLabelPrefix(recipientName);
+    streetAddress = stripRedundantLabelPrefix(streetAddress);
+
+    if (!seqText) {
+      seqText = 'Seq #' + (index + 1);
+    }
+
+    const subMeta = [seqText, recipientName].filter(Boolean).join(' · ');
+    return {
+      trackingNumber: tracking,
+      streetAddress,
+      subMeta: subMeta.trim()
+    };
+  }
+
+  function wrapAndClampPdfLines(doc, text, maxWidth, maxLines) {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!clean || maxWidth <= 10) return [];
+    const split = doc.splitTextToSize(clean, maxWidth);
+    if (split.length <= maxLines) return split;
+
+    const clamped = split.slice(0, maxLines);
+    let last = String(clamped[maxLines - 1] || '').trim();
+    while (last.length > 1 && doc.getTextWidth(last + '...') > maxWidth) {
+      last = last.slice(0, -1).trim();
+    }
+    clamped[maxLines - 1] = last + '...';
+    return clamped;
+  }
+
+  function exportSharedPdfLabelSheet(rawItems, options) {
+    const opts = options || {};
+    const JsPDFCtor = opts.jsPDF || (typeof window !== 'undefined' && window.jspdf && window.jspdf.jsPDF);
+    const JsBarcodeFn = opts.JsBarcode || (typeof JsBarcode !== 'undefined' ? JsBarcode : null);
+    if (!JsPDFCtor || !JsBarcodeFn) {
+      throw new Error('PDF or Barcode library not loaded');
+    }
+
+    const normalized = (Array.isArray(rawItems) ? rawItems : [])
+      .map((it, idx) => normalizePdfLabelItem(it, idx))
+      .filter(Boolean);
+
+    if (!normalized.length) {
+      return { count: 0, filename: '' };
+    }
+
+    const doc = new JsPDFCtor({ unit: 'pt', format: opts.pageFormat || 'letter' });
+    const pageW = doc.internal.pageSize.getWidth();
+    const pageH = doc.internal.pageSize.getHeight();
+
+    // >= 6mm gutters (18pt = 6.35mm) and clean outer margins
+    const pageMargin = 28;
+    const cols = 2;
+    const gutterX = 18;
+    const gutterY = 18;
+    const cardPadding = 10;
+    const cardWidth = (pageW - (pageMargin * 2) - gutterX) / cols;
+    const innerCardWidth = cardWidth - (cardPadding * 2);
+
+    const line1LineH = 11.2;
+    const line2LineH = 10.5;
+    const barcodeDrawH = 46;
+    const trackingLineH = 11;
+
+    // Pre-measure wrapped lines for every card so each 2-card row shares a uniform dynamic height
+    const measuredCards = normalized.map((item) => {
+      const hasStreet = Boolean(item.streetAddress);
+      const primaryText = hasStreet ? item.streetAddress.toUpperCase() : item.subMeta;
+      const secondaryText = hasStreet ? item.subMeta : '';
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9);
+      const line1Arr = wrapAndClampPdfLines(doc, primaryText, innerCardWidth, 2);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(8);
+      const line2Arr = secondaryText ? wrapAndClampPdfLines(doc, secondaryText, innerCardWidth, 1) : [];
+
+      const headerH = (line1Arr.length * line1LineH) + (line2Arr.length ? (line2LineH + 1) : 0);
+      const requiredCardH = Math.max(114, Math.ceil(cardPadding + headerH + 6 + barcodeDrawH + 4 + trackingLineH + cardPadding));
+
+      return {
+        item,
+        line1Arr,
+        line2Arr,
+        headerH,
+        requiredCardH
+      };
+    });
+
+    let cursorY = pageMargin;
+
+    for (let i = 0; i < measuredCards.length; i += cols) {
+      const rowCards = measuredCards.slice(i, i + cols);
+      const rowH = Math.max.apply(null, rowCards.map(c => c.requiredCardH));
+
+      if (cursorY + rowH > pageH - pageMargin) {
+        doc.addPage();
+        cursorY = pageMargin;
+      }
+
+      rowCards.forEach((mc, colIdx) => {
+        const cardX = pageMargin + colIdx * (cardWidth + gutterX);
+        const cardY = cursorY;
+
+        // Card border & crisp white surface
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(212, 218, 226);
+        doc.setLineWidth(0.8);
+        doc.roundedRect(cardX, cardY, cardWidth, rowH, 6, 6, 'FD');
+
+        let textCursorY = cardY + cardPadding + 8;
+
+        // Line 1: Bold 9pt Street Address (wrapped max 2 lines to innerCardWidth)
+        if (mc.line1Arr.length) {
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(9);
+          doc.setTextColor(15, 23, 42);
+          mc.line1Arr.forEach((ln) => {
+            doc.text(ln, cardX + cardPadding, textCursorY);
+            textCursorY += line1LineH;
+          });
+        }
+
+        // Line 2: Muted 8pt "Seq #1 · JIMMY ROBERTSON" (1 line clamped to innerCardWidth)
+        if (mc.line2Arr.length) {
+          doc.setFont('helvetica', 'normal');
+          doc.setFontSize(8);
+          doc.setTextColor(100, 116, 139);
+          doc.text(mc.line2Arr[0], cardX + cardPadding, textCursorY + 0.5);
+          textCursorY += line2LineH + 1;
+        }
+
+        // Center: High-contrast Code 128 barcode with guaranteed left/right quiet zones
+        const barcodeTopY = cardY + cardPadding + mc.headerH + 5;
+        if (typeof document !== 'undefined') {
+          const bcCanvas = document.createElement('canvas');
+          try {
+            JsBarcodeFn(bcCanvas, mc.item.trackingNumber, {
+              format: 'CODE128',
+              width: mc.item.trackingNumber.length > 16 ? 2.1 : 2.5,
+              height: 76,
+              marginTop: 4,
+              marginBottom: 4,
+              marginLeft: 18,
+              marginRight: 18,
+              background: '#FFFFFF',
+              lineColor: '#000000',
+              displayValue: false
+            });
+            const maxBcW = innerCardWidth - 8;
+            let drawW = maxBcW;
+            let drawH = bcCanvas.height * (drawW / bcCanvas.width);
+            if (drawH > barcodeDrawH) {
+              drawH = barcodeDrawH;
+              drawW = bcCanvas.width * (drawH / bcCanvas.height);
+            }
+            const drawX = cardX + (cardWidth - drawW) / 2;
+            const drawY = barcodeTopY + (barcodeDrawH - drawH) / 2;
+            doc.addImage(bcCanvas.toDataURL('image/png'), 'PNG', drawX, drawY, drawW, drawH);
+          } catch (e) {}
+        }
+
+        // Bottom: 8.5pt Monospace centered tracking number (clamped to innerCardWidth)
+        doc.setFont('courier', 'bold');
+        doc.setFontSize(8.5);
+        doc.setTextColor(15, 23, 42);
+        const trkClamped = wrapAndClampPdfLines(doc, mc.item.trackingNumber, innerCardWidth, 1);
+        if (trkClamped.length) {
+          doc.text(trkClamped[0], cardX + (cardWidth / 2), barcodeTopY + barcodeDrawH + 10, { align: 'center' });
+        }
+      });
+
+      cursorY += rowH + gutterY;
+    }
+
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 16);
+    const outName = opts.filename || ('Barcode_Labels_' + stamp + '.pdf');
+    if (!opts.skipSave) {
+      doc.save(outName);
+    }
+    return { count: normalized.length, filename: outName, doc };
+  }
+
   return {
     DEFAULT_ZONES,
     SUFFIX_MAP,
@@ -1044,6 +1303,9 @@
     normalizeStreetAddress,
     parseSeqNoParts,
     computeSpatialSlotting,
-    parseShippingBarcodePayload
+    parseShippingBarcodePayload,
+    normalizePdfLabelItem,
+    wrapAndClampPdfLines,
+    exportSharedPdfLabelSheet
   };
 }));

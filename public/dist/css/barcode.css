@@ -4329,3 +4329,197 @@ body {
   color: #334155;
   margin-bottom: 1px;
 }
+
+/* ==========================================================================
+   Visual Polish: Bulk Task 2x2 Toolbar, Clean Label Card Hierarchy & Universal Torch
+   ========================================================================== */
+
+.bulk-count-badge {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #334155;
+  background: #F1F5F9;
+  border: 1px solid #E2E8F0;
+  border-radius: 999px;
+  padding: 3px 10px;
+  white-space: nowrap;
+}
+
+.bulk-toolbar-2x2 {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.bulk-toolbar-row {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.bulk-ctrl-btn,
+.bulk-ctrl-select {
+  height: 40px;
+  border-radius: 12px;
+  border: 1px solid #CBD5E1;
+  background: #FFFFFF;
+  color: #0F172A;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  width: 100%;
+}
+
+.bulk-ctrl-btn:hover:not(.disabled),
+.bulk-ctrl-select:hover {
+  background: #F8FAFC;
+  border-color: #94A3B8;
+}
+
+.bulk-ctrl-btn.is-accent {
+  background: #F97316;
+  border-color: #F97316;
+  color: #FFFFFF;
+}
+
+.bulk-ctrl-btn.is-accent:hover:not(.disabled) {
+  background: #EA580C;
+  border-color: #EA580C;
+}
+
+.bulk-ctrl-btn.btn-accent {
+  background: #0F172A;
+  border-color: #0F172A;
+  color: #FFFFFF;
+}
+
+.bulk-ctrl-btn.disabled {
+  opacity: 0.48;
+  pointer-events: none;
+}
+
+.bulk-ctrl-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='%23334155'><path d='M5.5 7.5l4.5 4.5 4.5-4.5'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px;
+  padding-right: 28px;
+  text-align: left;
+  outline: none;
+}
+
+#batchBarcodeDisplay.bulk-size-small {
+  grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+}
+#batchBarcodeDisplay.bulk-size-medium {
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+}
+#batchBarcodeDisplay.bulk-size-large {
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+}
+#batchBarcodeDisplay.bulk-size-full {
+  grid-template-columns: 1fr;
+}
+
+.label-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 12px 10px;
+  border-radius: 12px;
+  border: 1px solid #E2E8F0;
+  background: #FFFFFF;
+  overflow: hidden;
+}
+
+.label-card .label-addr-primary {
+  width: 100%;
+  font-size: 12px;
+  font-weight: 800;
+  color: #0F172A;
+  line-height: 1.28;
+  text-align: left;
+  overflow-wrap: break-word;
+  word-break: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-bottom: 2px;
+}
+
+.label-card .label-seq-sub {
+  width: 100%;
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748B;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 6px;
+}
+
+.label-card .label-tracking-mono {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #0F172A;
+  letter-spacing: 0.02em;
+  margin-top: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* Universal Top-Right Circular Translucent Flashlight Pill on All Viewfinders */
+.vf-universal-torch-btn {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 8;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 23, 42, 0.62);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #FFFFFF;
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.vf-universal-torch-btn:active {
+  transform: scale(0.94);
+}
+
+.vf-universal-torch-btn.is-torch-on {
+  background: rgba(245, 158, 11, 0.92);
+  border-color: #FDE68A;
+  color: #0F172A;
+}
+
+.vf-universal-torch-btn.vf-torch-preload {
+  top: 6px;
+  right: 36px;
+  width: 28px;
+  height: 28px;
+  font-size: 12px;
+}

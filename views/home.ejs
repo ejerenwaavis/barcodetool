@@ -180,15 +180,17 @@
                   <!-- Subtle 1.5s Non-Blocking Viewfinder Toast -->
                   <div class="vf-ignored-toast" id="outageVfIgnoredToast">Ignored non-carrier code</div>
 
+                  <!-- Universal Top-Right Circular Translucent Flashlight Button -->
+                  <button type="button" class="vf-universal-torch-btn" id="outageTorchBtn" onclick="event.stopPropagation(); toggleOutageTorch();" title="Toggle Flashlight" style="display:none; right:64px; top:8px;">
+                    <i class="bi bi-lightbulb"></i>
+                  </button>
+
                   <!-- Top Status & Stop Controls -->
                   <div class="outage-cam-controls d-flex align-items-center justify-content-between p-2">
                     <span class="badge bg-dark text-white bg-opacity-75" id="outageCamStatusText" style="font-size:10px;">2D Only · Align PDF417 / QR</span>
                     <div class="d-flex align-items-center gap-1">
-                      <button type="button" class="btn btn-sm btn-dark bg-opacity-75 text-white py-0 px-2" id="outageTorchBtn" onclick="toggleOutageTorch()" title="Toggle flashlight" style="display:none; height:24px; font-size:11px;">
-                        <i class="bi bi-lightbulb"></i>
-                      </button>
-                      <button type="button" class="btn btn-sm btn-danger py-0 px-2 fw-semibold" onclick="toggleOutageCamera()" title="Stop camera" style="height:24px; font-size:10.5px;">
-                        <i class="bi bi-stop-circle me-1"></i>Stop
+                      <button type="button" class="btn btn-sm btn-danger py-0 px-2 fw-semibold" onclick="toggleOutageCamera(true)" title="Pause camera" style="height:26px; font-size:10.5px; border-radius:999px;">
+                        <i class="bi bi-pause-fill me-0.5"></i>Pause
                       </button>
                     </div>
                   </div>
@@ -470,7 +472,10 @@
                     <div class="preload-cam-status" id="preloadCamStatus" style="display:none;">
                       <span id="preloadCamStatusText" style="font-size:11px;">Loading...</span>
                     </div>
-                    <button type="button" class="preload-cam-mini-toggle" onclick="togglePreloadCamera()" title="Stop camera">
+                    <button type="button" class="vf-universal-torch-btn vf-torch-preload" id="preloadTorchBtn" onclick="event.stopPropagation(); togglePreloadTorch();" title="Toggle Flashlight" style="display:none;">
+                      <i class="bi bi-lightbulb"></i>
+                    </button>
+                    <button type="button" class="preload-cam-mini-toggle" onclick="togglePreloadCamera(true)" title="Pause camera">
                       <i class="bi bi-x-circle-fill"></i>
                     </button>
                     <div class="vf-shared-filter-bar vf-compact-preload" onclick="event.stopPropagation()">
@@ -746,8 +751,8 @@
               <!-- Subtle 1.5s Non-Blocking Viewfinder Toast -->
               <div class="vf-ignored-toast" id="genVfIgnoredToast">Ignored non-carrier code</div>
 
-              <!-- Optional Torch Button (shown only if device camera supports torch) -->
-              <button type="button" class="gen-v2-torch-btn" id="genLiveTorchBtn" onclick="event.stopPropagation(); toggleGenLiveTorch();" title="Toggle Flashlight" style="display:none;">
+              <!-- Universal Top-Right Circular Translucent Flashlight Button -->
+              <button type="button" class="vf-universal-torch-btn" id="genLiveTorchBtn" onclick="event.stopPropagation(); toggleGenLiveTorch();" title="Toggle Flashlight" style="display:none;">
                 <i class="bi bi-lightbulb"></i>
               </button>
 
@@ -971,19 +976,42 @@
           </div>
 
           <div class="panel pt-3">
-            <div class="label-toolbar d-print-none">
-              <button class="btn ghost btn-sm disabled" id="bulkPrintBtn" onclick="printBulkLabels()">Print Labels</button>
-              <button class="btn ghost btn-sm disabled" id="bulkPdfBtn" onclick="exportBulkPdf()">Export as PDF</button>
-              <select id="scrollSpeed" class="form-select form-select-sm d-inline-block w-auto ms-auto" style="font-size:.82rem; border-color:var(--line);" disabled>
-                <option value="1">Slow</option>
-                <option value="2.5" selected>Medium</option>
-                <option value="4.5">Fast</option>
-                <option value="7">Super Fast</option>
-              </select>
-              <button class="btn ghost btn-sm disabled" id="autoScrollBtn" onclick="toggleAutoScroll()">Auto Scroll</button>
-              <span class="label-count mono" id="bulkLabelCount"></span>
+            <!-- Clean Preview Header with Right-Aligned Label Count Badge -->
+            <div class="d-flex align-items-center justify-content-between mb-2.5 d-print-none">
+              <div class="section-label mb-0">Label Preview</div>
+              <span class="bulk-count-badge mono" id="bulkLabelCount">0 labels</span>
             </div>
-            <div class="pt-2" id="batchBarcodeDisplay">
+
+            <!-- Uniform 2-Row Grid Toolbar (h-10 / 40px, rounded-xl, whitespace-nowrap) -->
+            <div class="bulk-toolbar-2x2 d-print-none">
+              <!-- Row 1: Primary Output Actions -->
+              <div class="bulk-toolbar-row">
+                <button type="button" class="bulk-ctrl-btn disabled" id="bulkPrintBtn" onclick="printBulkLabels()">
+                  <i class="bi bi-printer"></i>
+                  <span>Print Labels</span>
+                </button>
+                <button type="button" class="bulk-ctrl-btn is-accent disabled" id="bulkPdfBtn" onclick="exportBulkPdf()">
+                  <i class="bi bi-file-earmark-pdf"></i>
+                  <span>Export PDF</span>
+                </button>
+              </div>
+              <!-- Row 2: Display Controls -->
+              <div class="bulk-toolbar-row">
+                <select id="bulkLabelSize" class="bulk-ctrl-select" onchange="applyBulkLabelSize(this.value)" aria-label="Label card size">
+                  <option value="small">Size: Small</option>
+                  <option value="medium" selected>Size: Medium</option>
+                  <option value="large">Size: Large</option>
+                  <option value="full">Size: Full Width</option>
+                </select>
+                <button type="button" class="bulk-ctrl-btn disabled" id="autoScrollBtn" onclick="toggleAutoScroll()">
+                  <i class="bi bi-distribute-vertical"></i>
+                  <span>Auto Scroll</span>
+                </button>
+              </div>
+              <input type="hidden" id="scrollSpeed" value="2.5">
+            </div>
+
+            <div class="pt-2 bulk-size-medium" id="batchBarcodeDisplay">
               <p class="label-empty">Paste barcode entries above and tap Display Barcodes to generate a label sheet.</p>
             </div>
           </div>
@@ -992,7 +1020,7 @@
         <!-- 4. SCANNER TAB -->
         <div class="tab-pane fade" id="scanner" role="tabpanel" aria-labelledby="scanner-tab">
           <div class="panel p-2" style="height: calc(100vh - 170px); min-height: 520px;">
-            <iframe src="<%= body.domain %>/scanner.html" style="width: 100%; height: 100%; border: none; border-radius:10px;"></iframe>
+            <iframe id="scannerTabIframe" src="<%= body.domain %>/scanner.html" style="width: 100%; height: 100%; border: none; border-radius:10px;"></iframe>
           </div>
         </div>
 

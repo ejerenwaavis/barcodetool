@@ -16,6 +16,7 @@
     --text:#0f172a;
     --sub:#64748b;
     --accent:#f97316;
+    --accent-hover:#ea580c;
     --accent-dim:#ffedd5;
     --blue:#2563eb;
     --warn:#f59e0b;
@@ -29,14 +30,23 @@
     -webkit-tap-highlight-color:transparent;}
   body{min-height:100vh;display:flex;flex-direction:column;}
 
-  .modeBar{display:flex;align-items:center;justify-content:space-between;gap:8px;max-width:800px;width:100%;margin:10px auto 0;padding:0 14px;}
-  .modeSeg{background:#f1f5f9;border:1px solid var(--line);border-radius:999px;padding:3px;display:inline-flex;gap:3px;}
-  .modeBtn{border:none;background:transparent;color:#475569;font-size:12px;font-weight:700;padding:6px 12px;border-radius:999px;cursor:pointer;}
-  .modeBtn.active{background:#0f172a;color:#fff;}
+  /* Clean 2-Line Top Control Header (Never wraps awkwardly) */
+  .topHeaderWrap{display:flex;flex-direction:column;gap:7px;max-width:800px;width:100%;margin:10px auto 0;padding:0 14px;}
+  .modeSegFull{background:#eef2f6;border:1px solid var(--line);border-radius:14px;padding:3px;display:grid;grid-template-columns:1fr 1fr;gap:4px;width:100%;}
+  .modeBtn{border:none;background:transparent;color:#475569;font-size:12.5px;font-weight:700;padding:8px 10px;border-radius:11px;cursor:pointer;white-space:nowrap;text-align:center;transition:all .16s ease;}
+  .modeBtn.active{background:#0f172a;color:#fff;box-shadow:0 2px 6px rgba(15,23,42,.15);}
+
+  .subUtilRow{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:28px;padding:0 2px;}
+  .dupLabel{font-size:12px;font-weight:700;color:#475569;display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap;user-select:none;}
+  .dupLabel input{accent-color:var(--accent);width:15px;height:15px;margin:0;cursor:pointer;}
+  .subUtilActions{display:inline-flex;align-items:center;gap:6px;margin-left:auto;}
+  .pillSubBtn{border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-size:11.5px;font-weight:700;padding:4px 11px;border-radius:999px;cursor:pointer;white-space:nowrap;}
+  .pillSubBtn.is-paused{background:#fef3c7;border-color:#fcd34d;color:#92400e;}
+  .pillSubBtn.is-live-manifest{background:#eff6ff;border-color:#93c5fd;color:#1d4ed8;}
 
   .topScannerStack{display:flex;flex-direction:column;gap:8px;width:100%;max-width:800px;margin:8px auto 0;padding:0 14px;}
 
-  #camWrap{position:relative;background:#18181b;width:100%;height:168px;overflow:hidden;border-radius:16px;box-shadow:0 6px 18px rgba(15,23,42,.10);border:1px solid var(--line);}
+  #camWrap{position:relative;background:#18181b;width:100%;height:172px;overflow:hidden;border-radius:16px;box-shadow:0 6px 18px rgba(15,23,42,.10);border:1px solid var(--line);}
   video{width:100%;height:100%;object-fit:cover;display:block;}
   #scanBox{position:absolute;left:14%;right:14%;top:16%;bottom:30%;
     border:2px solid rgba(249,115,22,.88);border-radius:12px;
@@ -46,6 +56,13 @@
   @keyframes scannerBeam{0%{transform:translateY(-16px);}100%{transform:translateY(16px);}}
   #scanBox.flash{border-color:var(--success);animation:flash .35s ease;}
   @keyframes flash{0%{box-shadow:0 0 0 999px rgba(22,163,74,.32);}100%{box-shadow:0 0 0 999px rgba(0,0,0,.36);}}
+
+  /* Universal Top-Right Circular Translucent Flashlight Pill */
+  .vfTorchBtn{position:absolute;top:10px;right:10px;z-index:8;width:34px;height:34px;border-radius:50%;
+    border:1px solid rgba(255,255,255,.22);background:rgba(15,23,42,.62);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+    color:#fff;display:none;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:all .15s ease;}
+  .vfTorchBtn.is-on{background:rgba(245,158,11,.94);border-color:#fde68a;color:#0f172a;}
+  .vfTorchBtn svg{width:16px;height:16px;}
 
   #vfIgnoredToast{position:absolute;top:10px;left:50%;transform:translate(-50%,-8px);z-index:8;
     background:rgba(15,23,42,.88);border:1px solid rgba(251,191,36,.45);color:#fde68a;
@@ -63,13 +80,13 @@
 
   #camStatus{position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;align-items:center;justify-content:center;
     text-align:center;padding:10px 10px 36px;color:#e2e8f0;font-size:12.5px;background:rgba(15,23,42,.82);}
-  #camStatus button{margin-top:7px;border-radius:999px;padding:7px 16px;font-size:12.5px;font-weight:700;}
+  #camStatus button{margin-top:7px;border-radius:999px;padding:7px 16px;font-size:12.5px;font-weight:700;border:none;background:var(--accent);color:#fff;cursor:pointer;}
 
-  #largeDisplayCard{background:#ffffff;border:1.5px solid var(--line);border-radius:14px;padding:8px 12px;
+  #largeDisplayCard{background:#ffffff;border:1px solid var(--line);border-radius:14px;padding:9px 12px;
     display:flex;align-items:center;justify-content:space-between;gap:10px;box-shadow:0 2px 8px rgba(15,23,42,.04);}
-  #largeCodeDisplay{font-size:1.05rem;font-weight:800;font-family:var(--mono);color:var(--text);word-break:break-all;}
+  #largeCodeDisplay{font-size:1.02rem;font-weight:800;font-family:var(--mono);color:var(--text);word-break:break-all;}
   #codeDetails{font-size:11.5px;font-weight:600;color:var(--sub);margin-top:1px;}
-  .statsBadge{font-family:var(--mono);font-size:11px;color:var(--blue);background:#eff6ff;border:1px solid #bfdbfe;padding:3px 8px;border-radius:999px;font-weight:700;white-space:nowrap;}
+  .statsBadge{font-family:var(--mono);font-size:11px;color:var(--blue);background:#eff6ff;border:1px solid #bfdbfe;padding:3px 9px;border-radius:999px;font-weight:700;white-space:nowrap;}
 
   #toast{position:fixed;left:50%;top:-100px;transform:translateX(-50%);
     background:var(--warn);color:#1a1400;font-weight:700;font-size:13px;
@@ -79,48 +96,56 @@
   #toast.ok{background:var(--success);color:#fff;}
   #toast.err{background:var(--danger);color:#fff;}
 
-  main{flex:1;display:flex;flex-direction:column;padding:10px 14px 92px;gap:10px;max-width:800px;margin:0 auto;width:100%;}
+  main{flex:1;display:flex;flex-direction:column;padding:10px 14px 124px;gap:10px;max-width:800px;margin:0 auto;width:100%;}
 
-  select,button{appearance:none;border:1px solid var(--line);background:var(--panel);color:var(--text);
-    font-size:13px;font-weight:700;padding:8px 12px;border-radius:10px;cursor:pointer;transition:all .15s ease;}
-  button:active{transform:scale(.97);}
-  button.primary{background:var(--accent);color:#fff;border-color:var(--accent);}
-  button.secondary-blue{background:var(--blue);color:#fff;border-color:var(--blue);}
-  button.danger{background:transparent;color:var(--danger);border-color:#fecaca;}
-
-  #builtStopsWrap{display:none;flex-direction:column;gap:6px;max-height:210px;overflow-y:auto;}
+  #builtStopsWrap{display:none;flex-direction:column;gap:6px;max-height:200px;overflow-y:auto;}
   .builtStopCard{background:#fff;border:1px solid var(--line);border-radius:11px;padding:8px 10px;display:flex;justify-content:space-between;align-items:center;gap:8px;}
   .builtStopCard .seq{font-family:var(--mono);font-weight:800;font-size:12px;background:#0f172a;color:#fff;padding:2px 7px;border-radius:6px;}
   .builtStopCard .addr{font-size:12.5px;font-weight:700;color:var(--text);}
   .builtStopCard .meta{font-size:11px;color:var(--sub);font-family:var(--mono);}
 
   #listLabel{display:flex;justify-content:space-between;align-items:center;padding:0 2px;}
-  #listLabel > span{font-weight:700;color:var(--text);font-size:13.5px;}
-  #listLabel span.count{font-family:var(--mono);color:var(--sub);font-size:12px;}
+  #listLabel > span:first-child{font-weight:700;color:var(--text);font-size:13.5px;}
+  #listLabel span.count{font-family:var(--mono);color:var(--sub);font-size:12px;font-weight:600;}
 
-  textarea{width:100%;flex:1;min-height:22vh;background:var(--panel);color:var(--text);
+  textarea{width:100%;flex:1;min-height:20vh;background:var(--panel);color:var(--text);
     border:1px solid var(--line);border-radius:14px;padding:12px;font-family:var(--mono);
     font-size:12.5px;line-height:1.55;resize:vertical;outline:none;}
   textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-dim);}
 
-  .bottomBar{position:fixed;left:0;right:0;bottom:0;padding:10px 14px calc(10px + env(safe-area-inset-bottom));
-    background:rgba(248,250,252,.94);backdrop-filter:blur(10px);
-    display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);z-index:10;}
-  .bottomBar button{flex:1;min-width:110px;padding:11px 8px;font-size:13px;border-radius:11px;white-space:nowrap;}
+  /* Symmetrical 2x2 Bottom Action Grid (Uniform h-11 / 44px height) */
+  .bottomActionGrid{position:fixed;left:0;right:0;bottom:0;padding:10px 14px calc(10px + env(safe-area-inset-bottom));
+    background:rgba(248,250,252,.96);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+    border-top:1px solid var(--line);z-index:10;}
+  .bottomGridInner{max-width:800px;margin:0 auto;display:grid;grid-template-columns:repeat(2, 1fr);gap:10px;}
+  .actionBtn{height:44px;border-radius:12px;border:1px solid #cbd5e1;background:#ffffff;color:var(--text);
+    font-size:13px;font-weight:700;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+    white-space:nowrap;cursor:pointer;transition:all .15s ease;width:100%;}
+  .actionBtn:active{transform:scale(.98);}
+  .actionBtn.is-primary{background:var(--accent);border-color:var(--accent);color:#ffffff;box-shadow:0 4px 12px rgba(249,115,22,.22);}
+  .actionBtn.is-primary:hover{background:var(--accent-hover);border-color:var(--accent-hover);}
+  .actionBtn.is-destructive{background:#fef2f2;border-color:#fecaca;color:var(--danger);}
+  .actionBtn.is-destructive:hover{background:#fee2e2;}
 </style>
 </head>
 <body>
 
-<div class="modeBar">
-  <div class="modeSeg" role="tablist">
+<div class="topHeaderWrap">
+  <!-- Row 1: Full-Width Single-Line Segmented Toggle -->
+  <div class="modeSegFull" role="tablist">
     <button type="button" class="modeBtn active" id="modeQuickBtn">Quick Scan</button>
     <button type="button" class="modeBtn" id="modeBuildBtn">Build Manifest (2D)</button>
   </div>
-  <div style="display:flex;align-items:center;gap:8px;">
-    <label style="font-size:12px;font-weight:600;color:var(--sub);display:flex;align-items:center;gap:4px;cursor:pointer;">
-      <input type="checkbox" id="dupToggle"> Dups
+  <!-- Row 2: Compact Sub-Row for Allow Dups + Pause / Live Manifest -->
+  <div class="subUtilRow">
+    <label class="dupLabel">
+      <input type="checkbox" id="dupToggle">
+      <span>Allow Dups</span>
     </label>
-    <button id="toggleBtn" style="display:none;padding:5px 10px;font-size:12px;">Pause</button>
+    <div class="subUtilActions">
+      <button type="button" id="activateManifestBtn" class="pillSubBtn is-live-manifest" style="display:none;">Load Live Manifest</button>
+      <button type="button" id="toggleBtn" class="pillSubBtn" style="display:none;">Pause</button>
+    </div>
   </div>
 </div>
 
@@ -132,9 +157,14 @@
     </div>
     <div id="vfIgnoredToast">Ignored non-carrier code</div>
 
+    <!-- Universal Top-Right Circular Translucent Flashlight Pill -->
+    <button type="button" id="scanTorchBtn" class="vfTorchBtn" title="Toggle Flashlight" aria-label="Toggle Flashlight">
+      <svg viewBox="0 0 16 16" fill="currentColor"><path d="M2 6a6 6 0 1 1 10.174 4.31c-.203.196-.359.4-.453.619l-.762 1.769A.5.5 0 0 1 10.5 13a.5.5 0 0 1 0 1 .5.5 0 0 1 0 1l-.224.447a1 1 0 0 1-.894.553H6.618a1 1 0 0 1-.894-.553L5.5 15a.5.5 0 0 1 0-1 .5.5 0 0 1 0-1 .5.5 0 0 1-.46-.302l-.761-1.77a2 2 0 0 0-.453-.618A5.98 5.98 0 0 1 2 6m6-5a5 5 0 0 0-3.479 8.592c.263.254.514.564.676.941L5.83 12h4.342l.632-1.467c.162-.377.413-.687.676-.941A5 5 0 0 0 8 1"/></svg>
+    </button>
+
     <div id="camStatus">
-      <div id="camStatusText">Camera standby · 2D PDF417 &amp; Carrier Guard ready</div>
-      <button id="startBtn" class="primary">Start Camera</button>
+      <div id="camStatusText">Starting camera…</div>
+      <button id="startBtn">Start Camera</button>
       <div id="permHelp" style="display:none;"></div>
     </div>
 
@@ -160,7 +190,7 @@
       <div id="largeCodeDisplay">READY</div>
       <div id="codeDetails">2D Only · Point camera at shipping label PDF417 or QR</div>
     </div>
-    <span class="statsBadge"><span id="uniqueCount">0</span> stops</span>
+    <span class="statsBadge" id="stopsBadgeText">0 stops</span>
   </div>
 </div>
 
@@ -171,17 +201,19 @@
 
   <div id="listLabel">
     <span id="listTitleText">Captured Items</span>
-    <span class="count"><span id="listCount">0</span> lines</span>
+    <span class="count" id="linesBadgeText">0 lines</span>
   </div>
   <textarea id="output" placeholder="Captured items appear here (tracking | streetAddress | recipientName)..." spellcheck="false"></textarea>
 </main>
 
-<div class="bottomBar">
-  <button id="sendBulkBtn" class="primary">Send to Bulk Task</button>
-  <button id="activateManifestBtn" class="secondary-blue" style="display:none;">Load Live Manifest</button>
-  <button id="copyBtn">Copy</button>
-  <button id="pdfBtn">PDF</button>
-  <button id="clearBtn" class="danger" style="flex:0 0 auto;min-width:68px;">Clear</button>
+<!-- Symmetrical 2x2 Bottom Action Grid (Uniform 44px h-11 buttons) -->
+<div class="bottomActionGrid">
+  <div class="bottomGridInner">
+    <button type="button" id="sendBulkBtn" class="actionBtn is-primary">Send to Bulk Task</button>
+    <button type="button" id="copyBtn" class="actionBtn">Copy List</button>
+    <button type="button" id="pdfBtn" class="actionBtn">Export PDF</button>
+    <button type="button" id="clearBtn" class="actionBtn is-destructive">Clear All</button>
+  </div>
 </div>
 
 <script>
@@ -196,12 +228,13 @@
   const permHelp = document.getElementById('permHelp');
   const startBtn = document.getElementById('startBtn');
   const toggleBtn = document.getElementById('toggleBtn');
+  const scanTorchBtn = document.getElementById('scanTorchBtn');
   const carrierFilter = document.getElementById('carrierFilter');
   const vfIgnoredToast = document.getElementById('vfIgnoredToast');
   const output = document.getElementById('output');
   const toast = document.getElementById('toast');
-  const uniqueCountEl = document.getElementById('uniqueCount');
-  const listCountEl = document.getElementById('listCount');
+  const stopsBadgeText = document.getElementById('stopsBadgeText');
+  const linesBadgeText = document.getElementById('linesBadgeText');
   const dupToggle = document.getElementById('dupToggle');
   const copyBtn = document.getElementById('copyBtn');
   const sendBulkBtn = document.getElementById('sendBulkBtn');
@@ -220,8 +253,10 @@
   let zxingReader = null;
   let scanning = false;
   let paused = false;
+  let userIntentionallyPaused = false;
+  let isTorchOn = false;
   let seen = new Set();
-  let capturedRecords = []; // [{ trackingNumber, streetAddress, unit, city, state, zip, recipientName, rawSeqLabel, localScanned: true }]
+  let capturedRecords = [];
   let lastCode = null;
   let lastCodeTime = 0;
   let lastIgnoredRaw = '';
@@ -262,6 +297,13 @@
     flashIgnoredViewfinderToast._t = setTimeout(()=> vfIgnoredToast.classList.remove('show'), 1500);
   }
 
+  function updateCountBadges(lineCountOverride){
+    const stopCnt = seen.size;
+    const lineCnt = (lineCountOverride !== undefined) ? lineCountOverride : capturedRecords.length;
+    stopsBadgeText.textContent = stopCnt + (stopCnt === 1 ? ' stop' : ' stops');
+    linesBadgeText.textContent = lineCnt + (lineCnt === 1 ? ' line' : ' lines');
+  }
+
   function syncFilterUI(){
     document.querySelectorAll('.vfFmtBtn').forEach(btn => {
       btn.classList.toggle('active', btn.getAttribute('data-fmt') === formatMode);
@@ -269,6 +311,35 @@
     carrierFilter.value = selectedCarrier;
     scanBox.classList.toggle('is-2d-wide', formatMode === '2d');
   }
+
+  async function turnOffTorchIfActive(){
+    if (!stream) {
+      isTorchOn = false;
+      scanTorchBtn.classList.remove('is-on');
+      return;
+    }
+    const track = stream.getVideoTracks()[0];
+    if (track && isTorchOn && track.applyConstraints) {
+      try { await track.applyConstraints({ advanced: [{ torch: false }] }); } catch (e) {}
+    }
+    isTorchOn = false;
+    scanTorchBtn.classList.remove('is-on');
+  }
+
+  scanTorchBtn.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    if (!stream) return;
+    const track = stream.getVideoTracks()[0];
+    if (!track || !track.applyConstraints) return;
+    try {
+      const caps = track.getCapabilities ? track.getCapabilities() : {};
+      if (caps.torch) {
+        isTorchOn = !isTorchOn;
+        await track.applyConstraints({ advanced: [{ torch: isTorchOn }] });
+        scanTorchBtn.classList.toggle('is-on', isTorchOn);
+      }
+    } catch (err) {}
+  });
 
   async function createLockedDetector(mode){
     if (!('BarcodeDetector' in window)) return null;
@@ -348,7 +419,6 @@
     buildManifestMode = true;
     modeBuildBtn.classList.add('active');
     modeQuickBtn.classList.remove('active');
-    // Requirement 3: Build Manifest automatically sets 2D Only + Valid Carriers (Auto)
     setFormatMode('2d');
     setCarrierMode('auto');
     dupToggle.checked = false;
@@ -369,8 +439,7 @@
   }
 
   function renderBuiltStops(){
-    uniqueCountEl.textContent = seen.size;
-    listCountEl.textContent = capturedRecords.length;
+    updateCountBadges();
     if (!buildManifestMode) return;
     if (!capturedRecords.length) {
       builtStopsWrap.innerHTML = '<div style="text-align:center;padding:12px;color:#64748b;font-size:12px;background:#fff;border-radius:10px;border:1px dashed #cbd5e1;">Scan 2D PDF417 / QR shipping labels to auto-build stops with Street Address &amp; Recipient.</div>';
@@ -391,7 +460,7 @@
   function handleCode(rawVal, detectedFormat){
     if (!rawVal) return;
     if (!window.StreetNormalizer.isDetectedFormatAllowed(detectedFormat, formatMode)) {
-      return; // Strictly block 1D codes in 2D Only mode
+      return;
     }
 
     const check = window.StreetNormalizer.isValidCarrierScan(rawVal, selectedCarrier);
@@ -402,7 +471,7 @@
         lastIgnoredAt = nowIgn;
         flashIgnoredViewfinderToast('Ignored non-carrier code');
       }
-      return; // No beep, do not add!
+      return;
     }
 
     const parsed = check.parsed;
@@ -464,8 +533,32 @@
     });
   }
 
+  async function stopCameraStream(){
+    scanning = false;
+    await turnOffTorchIfActive();
+    scanTorchBtn.style.display = 'none';
+    if (zxingReader) {
+      try { zxingReader.reset(); } catch (e) {}
+      zxingReader = null;
+    }
+    if (stream) {
+      try { stream.getTracks().forEach(t => t.stop()); } catch (e) {}
+      stream = null;
+    }
+    if (video) video.srcObject = null;
+    camStatus.style.display = 'flex';
+    camStatusText.textContent = userIntentionallyPaused ? 'Camera paused' : 'Camera standby';
+    startBtn.style.display = 'inline-block';
+    startBtn.textContent = userIntentionallyPaused ? 'Resume Camera' : 'Start Camera';
+    toggleBtn.style.display = 'none';
+  }
+
   async function startCamera(){
-    camStatusText.textContent = 'Requesting camera…';
+    if (scanning) return true;
+    await stopCameraStream();
+
+    camStatus.style.display = 'flex';
+    camStatusText.textContent = 'Starting camera…';
     permHelp.style.display = 'none';
     startBtn.style.display = 'none';
 
@@ -482,6 +575,13 @@
       });
       video.srcObject = stream;
       await video.play();
+
+      const track = stream.getVideoTracks()[0];
+      if (track && track.getCapabilities && track.getCapabilities().torch) {
+        scanTorchBtn.style.display = 'inline-flex';
+      } else {
+        scanTorchBtn.style.display = 'none';
+      }
     }catch(err){
       startBtn.style.display = 'inline-block';
       startBtn.textContent = 'Try Again';
@@ -499,8 +599,11 @@
 
     camStatus.style.display = 'none';
     toggleBtn.style.display = 'inline-block';
+    toggleBtn.textContent = 'Pause';
+    toggleBtn.classList.remove('is-paused');
     scanning = true;
     paused = false;
+    userIntentionallyPaused = false;
 
     if (detector) {
       loop();
@@ -522,18 +625,41 @@
         }
       }catch(e){}
     }
-    requestAnimationFrame(loop);
+    if (scanning) requestAnimationFrame(loop);
   }
 
-  startBtn.addEventListener('click', startCamera);
-  toggleBtn.addEventListener('click', ()=>{
+  // Expose unified lifecycle hooks for parent window tab handoff
+  window.stopScannerFrameCamera = async function(){
+    await stopCameraStream();
+  };
+
+  window.startScannerFrameCamera = async function(){
+    if (!userIntentionallyPaused && !scanning) {
+      await startCamera();
+    }
+  };
+
+  startBtn.addEventListener('click', () => {
+    userIntentionallyPaused = false;
+    startCamera();
+  });
+
+  toggleBtn.addEventListener('click', async () => {
     paused = !paused;
+    userIntentionallyPaused = paused;
+    if (paused) {
+      await turnOffTorchIfActive();
+    }
     toggleBtn.textContent = paused ? 'Resume' : 'Pause';
+    toggleBtn.classList.toggle('is-paused', paused);
   });
 
   function getExportItems(){
-    if (capturedRecords.length) return capturedRecords;
-    return output.value.split('\n').map(s => s.trim()).filter(Boolean);
+    const rawLines = output.value.split('\n').map(s => s.trim()).filter(Boolean);
+    if (capturedRecords.length && rawLines.length === capturedRecords.length) {
+      return capturedRecords;
+    }
+    return rawLines;
   }
 
   copyBtn.addEventListener('click', async ()=>{
@@ -541,7 +667,7 @@
     if (!raw){ showToast('Nothing to copy yet', 'err'); return; }
     try{
       await navigator.clipboard.writeText(raw);
-      showToast('Copied to clipboard', 'ok');
+      showToast('Copied list to clipboard', 'ok');
     }catch(e){
       output.focus(); output.select();
     }
@@ -552,7 +678,7 @@
     if (!items.length){ showToast('No items to send to Bulk Task', 'err'); return; }
     if (window.parent && typeof window.parent.sendScannerToBulkTask === 'function') {
       window.parent.sendScannerToBulkTask(items);
-      showToast('Sent ' + items.length + ' stop(s) to Bulk Task', 'ok');
+      showToast('Sent ' + items.length + (items.length === 1 ? ' stop' : ' stops') + ' to Bulk Task', 'ok');
     } else {
       showToast('Cannot communicate with parent app', 'err');
     }
@@ -566,31 +692,21 @@
   });
 
   document.getElementById('pdfBtn').addEventListener('click', ()=>{
-    const rawLines = output.value.split('\n').map(s=>s.trim()).filter(Boolean);
-    if (!rawLines.length){ showToast('Nothing to export yet', 'err'); return; }
-    const { jsPDF } = window.jspdf;
-    const doc = new jsPDF({ unit:'pt', format:'a4' });
-    const margin = 40, usableW = doc.internal.pageSize.getWidth() - 80, pageH = doc.internal.pageSize.getHeight();
-    let y = margin;
-    rawLines.forEach(line => {
-      const code = line.split('|')[0].split(',')[0].trim();
-      const meta = line.includes('|') ? line.split('|').slice(1).join(' · ').trim() : '';
-      if (y + 105 > pageH - margin) { doc.addPage(); y = margin; }
-      if (meta) {
-        doc.setFontSize(9.5);
-        doc.text(meta.slice(0, 85), margin, y + 10);
-        y += 14;
-      }
-      const canvas = document.createElement('canvas');
-      try {
-        JsBarcode(canvas, code, { format:'CODE128', displayValue:true, height:52, margin:6, fontSize:13 });
-        const drawW = Math.min(canvas.width * (66 / canvas.height), usableW);
-        const drawH = canvas.height * (drawW / canvas.width);
-        doc.addImage(canvas.toDataURL('image/png'), 'PNG', margin, y, drawW, drawH);
-        y += drawH + 18;
-      } catch (e) {}
-    });
-    doc.save('barcodes-' + new Date().toISOString().slice(0,10) + '.pdf');
+    const items = getExportItems();
+    if (!items.length){ showToast('Nothing to export yet', 'err'); return; }
+    if (!window.StreetNormalizer || !window.StreetNormalizer.exportSharedPdfLabelSheet || typeof window.jspdf === 'undefined') {
+      showToast('PDF generator not loaded', 'err');
+      return;
+    }
+    try {
+      const res = window.StreetNormalizer.exportSharedPdfLabelSheet(items, {
+        jsPDF: window.jspdf.jsPDF,
+        JsBarcode: window.JsBarcode
+      });
+      showToast('Exported ' + res.count + (res.count === 1 ? ' label' : ' labels') + ' to PDF', 'ok');
+    } catch (err) {
+      showToast('PDF export failed: ' + (err.message || err), 'err');
+    }
   });
 
   clearBtn.addEventListener('click', ()=>{
@@ -601,15 +717,21 @@
     lastCode = null;
     output.value = '';
     renderBuiltStops();
+    showToast('Cleared list', '');
   });
 
   output.addEventListener('input', ()=>{
     const lines = output.value.split('\n').map(l => l.trim()).filter(Boolean);
-    listCountEl.textContent = lines.length;
+    updateCountBadges(lines.length);
   });
 
   syncFilterUI();
   renderBuiltStops();
+
+  // Auto-start if opened standalone directly at /scanner.html
+  if (window.parent === window) {
+    startCamera();
+  }
 })();
 </script>
 </body>

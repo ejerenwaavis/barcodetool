@@ -97,14 +97,6 @@ function switchToTab(tabId) {
   if (!tabId) return;
   const cleanId = tabId.replace('-tab', '');
 
-  if (cleanId !== 'generate' && cleanId !== 'qrcode') {
-    if (typeof stopGenLiveCamera === 'function') stopGenLiveCamera();
-    if (typeof genScanning !== 'undefined' && genScanning) closeGenerateScanner();
-  }
-  if (typeof outageScanning !== 'undefined' && outageScanning && !tabId.includes('preload-scan')) {
-    stopOutageCamera();
-  }
-
   if (cleanId === 'qrcode') {
     switchToGenerateMode('qr');
     return;
@@ -123,7 +115,6 @@ function switchToTab(tabId) {
   if (matchingNav.length) {
     matchingNav.addClass('active');
   } else {
-    // If it's a secondary tool in the modal (brand-finder, delimeter), highlight 'More'
     $(`.navbar [data-tab="more-tab"]`).addClass('active');
   }
 
@@ -133,14 +124,9 @@ function switchToTab(tabId) {
     mainEl.scrollTop = 0;
   }
 
-  // 4. Manage Generate Tab Live Capture viewfinder lifecycle
-  if (cleanId === 'generate') {
-    if (typeof preloadScanning !== 'undefined' && preloadScanning && typeof stopPreloadCamera === 'function') {
-      stopPreloadCamera();
-    }
-    if (!genSheetOpen && typeof startGenLiveCamera === 'function') {
-      startGenLiveCamera();
-    }
+  // 4. Unified Async Camera Lifecycle Handoff (release previous tracks completely before auto-starting target camera)
+  if (typeof handoffCameraToActiveTab === 'function') {
+    handoffCameraToActiveTab(cleanId);
   }
 }
 
@@ -451,18 +437,33 @@ async function processBatch(){
     }
   });
 
+  window.currentBulkTaskRenderedItems = trackingData;
+
   const html = [];
   for (const element of trackingData) {
     count = count + 1;
-    const baseSeq = element.seqLabel ? element.seqLabel : ('Label ' + count);
-    const headerText = element.recipientName ? (baseSeq + ' · ' + element.recipientName) : baseSeq;
-    const addrLine = element.addrLabel ? `<div class="label-addr-line">${escapeHtml(element.addrLabel)}</div>` : '';
+    // Drop redundant "Label N · " prefix; use Seq #N + Recipient cleanly
+    const cleanSeq = element.seqLabel
+      ? element.seqLabel.replace(/^Label\s+\d+\s*[·|\-]?\s*/i, '').trim()
+      : ('Seq #' + count);
+    const subMeta = [cleanSeq, element.recipientName].filter(Boolean).join(' · ');
+    const hasAddr = Boolean(element.addrLabel && element.addrLabel.trim());
+    const primaryLine = hasAddr ? element.addrLabel.trim().toUpperCase() : subMeta;
+    const secondaryLine = hasAddr ? subMeta : '';
     const safeCanvasId = `bbc-${count}`;
+
     html.push(`
-      <div class="label-card" style="background:#FFFFFF;" data-seq="${escapeHtml(headerText)}" data-addr="${escapeHtml(element.addrLabel || '')}">
-        <div class="label-seq-header">${escapeHtml(headerText)}</div>
-        ${addrLine}
+      <div class="label-card" style="background:#FFFFFF;"
+           data-tracking="${escapeHtml(element.tracking)}"
+           data-seq="${escapeHtml(cleanSeq)}"
+           data-recipient="${escapeHtml(element.recipientName || '')}"
+           data-addr="${escapeHtml(element.addrLabel || '')}">
+        <div class="w-100">
+          <div class="label-addr-primary">${escapeHtml(primaryLine)}</div>
+          ${secondaryLine ? `<div class="label-seq-sub">${escapeHtml(secondaryLine)}</div>` : ''}
+        </div>
         <canvas id="${safeCanvasId}"></canvas>
+        <div class="label-tracking-mono">${escapeHtml(element.tracking)}</div>
       </div>
     `);
   }
@@ -472,7 +473,7 @@ async function processBatch(){
     $("#bulkPrintBtn").addClass("disabled");
     $("#bulkPdfBtn").addClass("disabled");
     $("#autoScrollBtn").addClass("disabled");
-    $("#bulkLabelCount").text("");
+    $("#bulkLabelCount").text("0 labels");
     return;
   }
 
@@ -484,17 +485,15 @@ async function processBatch(){
     try {
       JsBarcode(canvasSel, element.tracking, {
         format: "CODE128",
-        width: (element.tracking.length > 14) ? 2 : 2.3,
-        font: "Arial",
-        fontSize: 14,
-        marginTop: 10,
-        marginBottom: 10,
+        width: (element.tracking.length > 15) ? 1.85 : 2.2,
+        marginTop: 6,
+        marginBottom: 6,
         marginLeft: 16,
         marginRight: 16,
         background: "#FFFFFF",
         lineColor: "#000000",
-        height: 64,
-        displayValue: true
+        height: 58,
+        displayValue: false
       });
     } catch (e) {
       console.warn("JsBarcode batch render error:", e);
@@ -508,6 +507,13 @@ async function processBatch(){
   showToast(count + (count === 1 ? " label generated" : " labels generated"), "ok");
 }
 
+function applyBulkLabelSize(sizeMode) {
+  const container = $('#batchBarcodeDisplay');
+  container.removeClass('bulk-size-small bulk-size-medium bulk-size-large bulk-size-full');
+  const valid = ['small', 'medium', 'large', 'full'].includes(sizeMode) ? sizeMode : 'medium';
+  container.addClass('bulk-size-' + valid);
+}
+
 function printBulkLabels(){
   if ($("#bulkPrintBtn").hasClass("disabled")) return;
   window.print();
@@ -515,70 +521,36 @@ function printBulkLabels(){
 
 function exportBulkPdf(){
   if ($("#bulkPdfBtn").hasClass("disabled")) return;
-  if (typeof window.jspdf === "undefined") {
+  if (typeof window.jspdf === "undefined" || typeof StreetNormalizer === "undefined" || !StreetNormalizer.exportSharedPdfLabelSheet) {
     showToast("PDF library failed to load", "err");
     return;
   }
-  const { jsPDF } = window.jspdf;
-  const doc = new jsPDF({ unit: "pt", format: "letter" });
-  const pageW = doc.internal.pageSize.getWidth();
-  const pageH = doc.internal.pageSize.getHeight();
-  const margin = 36;
-  const cols = 2;
-  const gap = 16;
-  const cellW = (pageW - margin * 2 - gap * (cols - 1)) / cols;
-  const cellH = 124;
-  let x = margin, y = margin, col = 0;
 
+  const items = [];
   $("#batchBarcodeDisplay .label-card").each(function () {
-    if (y + cellH > pageH - margin) {
-      doc.addPage();
-      x = margin; y = margin; col = 0;
-    }
     const card = $(this);
-    const seqText = card.attr("data-seq") || "";
-    const addrText = card.attr("data-addr") || "";
-    const canvas = card.find("canvas")[0];
-
-    doc.setDrawColor(210);
-    doc.roundedRect(x, y, cellW, cellH, 6, 6);
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(10);
-    doc.setTextColor(20, 25, 35);
-    doc.text(seqText, x + 10, y + 16);
-
-    if (addrText) {
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(8.5);
-      doc.setTextColor(75, 85, 99);
-      const lines = doc.splitTextToSize(addrText, cellW - 20).slice(0, 2);
-      doc.text(lines, x + 10, y + 28);
-    }
-
-    if (canvas) {
-      const maxImgW = cellW - 16;
-      const maxImgH = 68;
-      let targetW = Math.min(maxImgW, canvas.width);
-      let targetH = canvas.height * (targetW / canvas.width);
-      if (targetH > maxImgH) {
-        targetH = maxImgH;
-        targetW = canvas.width * (targetH / canvas.height);
-      }
-      doc.addImage(canvas.toDataURL("image/png"), "PNG", x + (cellW - targetW) / 2, y + cellH - targetH - 6, targetW, targetH);
-    }
-
-    col++;
-    if (col >= cols) {
-      col = 0; x = margin; y += cellH + gap;
-    } else {
-      x += cellW + gap;
-    }
+    items.push({
+      trackingNumber: card.attr("data-tracking") || "",
+      seqLabel: card.attr("data-seq") || "",
+      recipientName: card.attr("data-recipient") || "",
+      streetAddress: card.attr("data-addr") || ""
+    });
   });
 
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  doc.save("labels-" + stamp + ".pdf");
-  showToast("PDF saved", "ok");
+  if (!items.length) {
+    showToast("No labels to export", "warn");
+    return;
+  }
+
+  try {
+    const res = StreetNormalizer.exportSharedPdfLabelSheet(items, {
+      jsPDF: window.jspdf.jsPDF,
+      JsBarcode: JsBarcode
+    });
+    showToast("Exported " + res.count + (res.count === 1 ? " label" : " labels") + " to PDF", "ok");
+  } catch (err) {
+    showToast("PDF export failed: " + (err.message || err), "err");
+  }
 }
 
 async function processDelimeter() {
@@ -5016,9 +4988,17 @@ function togglePreloadManualPackageStatus(pkgId, refreshAudit = false) {
 
 /* -------------------------------------------------- Camera Scanner -------------------------------------------------- */
 
-function togglePreloadCamera() {
-  if (preloadScanning) stopPreloadCamera();
-  else startPreloadCamera();
+let preloadUserPaused = false;
+let preloadTorchOn = false;
+
+function togglePreloadCamera(fromUserAction = false) {
+  if (preloadScanning) {
+    if (fromUserAction) preloadUserPaused = true;
+    stopPreloadCamera();
+  } else {
+    preloadUserPaused = false;
+    startPreloadCamera();
+  }
 }
 
 async function startPreloadCamera() {
@@ -5046,6 +5026,14 @@ async function startPreloadCamera() {
     });
     video.srcObject = preloadStream;
     await video.play();
+    preloadTorchOn = false;
+    const pTrack = preloadStream.getVideoTracks()[0];
+    if (pTrack && pTrack.getCapabilities && pTrack.getCapabilities().torch) {
+      $('#preloadTorchBtn').removeClass('is-torch-on').show();
+      $('#preloadTorchBtn i').attr('class', 'bi bi-lightbulb');
+    } else {
+      $('#preloadTorchBtn').hide();
+    }
   } catch (err) {
     statusText.text('Camera failed: ' + (err.message || err.name));
     return;
@@ -5076,16 +5064,35 @@ async function startPreloadCamera() {
   }
 }
 
+async function togglePreloadTorch() {
+  if (!preloadStream) return;
+  const track = preloadStream.getVideoTracks()[0];
+  if (!track || !track.applyConstraints) return;
+  try {
+    const caps = track.getCapabilities ? track.getCapabilities() : {};
+    if (caps.torch) {
+      preloadTorchOn = !preloadTorchOn;
+      await track.applyConstraints({ advanced: [{ torch: preloadTorchOn }] });
+      $('#preloadTorchBtn').toggleClass('is-torch-on', preloadTorchOn);
+      $('#preloadTorchBtn i').attr('class', preloadTorchOn ? 'bi bi-lightbulb-fill' : 'bi bi-lightbulb');
+    }
+  } catch (e) {}
+}
+
 function stopPreloadCamera() {
   preloadScanning = false;
+  preloadTorchOn = false;
   if (preloadZxingReader) {
     try { preloadZxingReader.reset(); } catch(e) {}
     preloadZxingReader = null;
   }
   if (preloadStream) {
-    preloadStream.getTracks().forEach(track => track.stop());
+    releaseStreamWithTorchOff(preloadStream);
     preloadStream = null;
   }
+  const video = document.getElementById('preloadVideo');
+  if (video) video.srcObject = null;
+  $('#preloadTorchBtn').removeClass('is-torch-on').hide();
   $('#preloadCamWrap').hide();
   $('#preloadCamPlaceholder').show();
   $('#preloadSeqStatus').text('Ready for scan');
@@ -6461,6 +6468,9 @@ function updateOutageMetrics() {
   }
 }
 
+let outageUserPaused = false;
+let outageTorchOn = false;
+
 function switchManifestMode(mode) {
   if (mode === 'outage') {
     // Requirement 3: Automatically set scanner filter to 2D Only + Valid Carriers (Auto) on Build Manifest
@@ -6476,6 +6486,9 @@ function switchManifestMode(mode) {
     updateOutageMetrics();
     const mainEl = document.querySelector('.main');
     if (mainEl) mainEl.scrollTop = 0;
+    if (!outageUserPaused && !outageScanning) {
+      startOutageCamera();
+    }
   } else {
     $('#manifestModeOutageBtn').removeClass('active');
     $('#manifestModeUploadBtn').addClass('active');
@@ -6846,10 +6859,12 @@ function submitManualOutagePackage() {
 
 // --------------------- Camera Viewfinder ---------------------
 
-function toggleOutageCamera() {
+function toggleOutageCamera(fromUserAction = false) {
   if (outageScanning) {
+    if (fromUserAction) outageUserPaused = true;
     stopOutageCamera();
   } else {
+    outageUserPaused = false;
     startOutageCamera();
   }
 }
@@ -6880,6 +6895,14 @@ async function startOutageCamera() {
     });
     video.srcObject = outageStream;
     await video.play();
+    outageTorchOn = false;
+    const oTrack = outageStream.getVideoTracks()[0];
+    if (oTrack && oTrack.getCapabilities && oTrack.getCapabilities().torch) {
+      $('#outageTorchBtn').removeClass('is-torch-on').show();
+      $('#outageTorchBtn i').attr('class', 'bi bi-lightbulb');
+    } else {
+      $('#outageTorchBtn').hide();
+    }
   } catch (err) {
     statusText.text('Camera failed: ' + (err.message || err.name));
     return;
@@ -6915,16 +6938,36 @@ async function startOutageCamera() {
   }
 }
 
+async function toggleOutageTorch() {
+  if (!outageStream) return;
+  const track = outageStream.getVideoTracks()[0];
+  if (!track || !track.applyConstraints) return;
+  try {
+    const caps = track.getCapabilities ? track.getCapabilities() : {};
+    if (caps.torch) {
+      outageTorchOn = !outageTorchOn;
+      await track.applyConstraints({ advanced: [{ torch: outageTorchOn }] });
+      $('#outageTorchBtn').toggleClass('is-torch-on', outageTorchOn);
+      $('#outageTorchBtn i').attr('class', outageTorchOn ? 'bi bi-lightbulb-fill' : 'bi bi-lightbulb');
+    }
+  } catch (e) {}
+}
+
 function stopOutageCamera() {
   outageScanning = false;
+  outageTorchOn = false;
   if (outageZxingReader) {
     try { outageZxingReader.reset(); } catch(e) {}
     outageZxingReader = null;
   }
   if (outageStream) {
-    outageStream.getTracks().forEach(track => track.stop());
+    releaseStreamWithTorchOff(outageStream);
     outageStream = null;
   }
+  const video = document.getElementById('outageVideo');
+  if (video) video.srcObject = null;
+  $('#outageTorchBtn').removeClass('is-torch-on').hide();
+  $('#outageStatusBadge').text('PAUSED').removeClass('bg-success text-white').addClass('bg-light text-muted');
   $('#outageCamWrap').hide();
   $('#outageCamPlaceholder').show();
   $('#outageCamBtnText').text('Camera On');
@@ -9053,17 +9096,18 @@ async function loopGenLiveCamera() {
 
 function stopGenLiveCamera() {
   genLiveScanning = false;
+  genLiveTorchOn = false;
   if (genLiveZxing) {
     try { genLiveZxing.reset(); } catch (e) {}
     genLiveZxing = null;
   }
   if (genLiveStream) {
-    try { genLiveStream.getTracks().forEach(t => t.stop()); } catch (e) {}
+    releaseStreamWithTorchOff(genLiveStream);
     genLiveStream = null;
   }
   const video = document.getElementById('genLiveVideo');
   if (video) video.srcObject = null;
-  $('#genLiveTorchBtn').hide();
+  $('#genLiveTorchBtn').removeClass('is-torch-on').hide();
 }
 
 function retryGenLiveCameraIfIdle() {
@@ -9081,7 +9125,8 @@ async function toggleGenLiveTorch() {
     if (caps.torch) {
       genLiveTorchOn = !genLiveTorchOn;
       await track.applyConstraints({ advanced: [{ torch: genLiveTorchOn }] });
-      $('#genLiveTorchBtn i').attr('class', genLiveTorchOn ? 'bi bi-lightbulb-fill text-warning' : 'bi bi-lightbulb');
+      $('#genLiveTorchBtn').toggleClass('is-torch-on', genLiveTorchOn);
+      $('#genLiveTorchBtn i').attr('class', genLiveTorchOn ? 'bi bi-lightbulb-fill' : 'bi bi-lightbulb');
     }
   } catch (e) {}
 }
@@ -9698,5 +9743,110 @@ function validateCameraScanWithSharedFilters(rawText, detectedFormat, ignoredToa
 
 $(document).ready(function () {
   syncSharedScannerFilterPillsUI();
+});
+
+
+/* ==========================================================================
+   Unified Camera Lifecycle Controller (Seamless Tab Handoff & Torch Safety)
+   ========================================================================== */
+
+let cameraHandoffSeq = 0;
+
+function releaseStreamWithTorchOff(mediaStream) {
+  if (!mediaStream) return;
+  try {
+    const tracks = mediaStream.getTracks ? mediaStream.getTracks() : [];
+    tracks.forEach(t => {
+      try {
+        if (t.kind === 'video' && t.applyConstraints && t.getSettings) {
+          const settings = t.getSettings();
+          if (settings && settings.torch) {
+            t.applyConstraints({ advanced: [{ torch: false }] }).catch(() => {});
+          }
+        }
+      } catch (e) {}
+      try { t.stop(); } catch (e2) {}
+    });
+  } catch (e) {}
+}
+
+async function releaseAllAppCameras() {
+  if (typeof genLiveScanning !== 'undefined' && (genLiveScanning || genLiveStream)) {
+    stopGenLiveCamera();
+  }
+  if (typeof genScanning !== 'undefined' && (genScanning || genStream)) {
+    closeGenerateScanner();
+  }
+  if (typeof outageScanning !== 'undefined' && (outageScanning || outageStream)) {
+    stopOutageCamera();
+  }
+  if (typeof preloadScanning !== 'undefined' && (preloadScanning || preloadStream)) {
+    stopPreloadCamera();
+  }
+
+  // Also await scanner.html iframe camera teardown if active
+  const scanIframe = document.getElementById('scannerTabIframe');
+  if (scanIframe && scanIframe.contentWindow && typeof scanIframe.contentWindow.stopScannerFrameCamera === 'function') {
+    try {
+      await scanIframe.contentWindow.stopScannerFrameCamera();
+    } catch (e) {}
+  }
+
+  // Brief hardware settle tick so mobile OS releases the camera device cleanly before opening next stream
+  await new Promise(r => setTimeout(r, 45));
+}
+
+async function handoffCameraToActiveTab(cleanTabId) {
+  const mySeq = ++cameraHandoffSeq;
+  await releaseAllAppCameras();
+  if (mySeq !== cameraHandoffSeq || document.hidden) return;
+
+  if (cleanTabId === 'generate') {
+    if (!genSheetOpen) {
+      await startGenLiveCamera();
+    }
+    return;
+  }
+
+  if (cleanTabId === 'scanner') {
+    const scanIframe = document.getElementById('scannerTabIframe');
+    if (scanIframe && scanIframe.contentWindow) {
+      if (typeof scanIframe.contentWindow.startScannerFrameCamera === 'function') {
+        await scanIframe.contentWindow.startScannerFrameCamera();
+      } else {
+        scanIframe.addEventListener('load', function onScanFrameReady() {
+          scanIframe.removeEventListener('load', onScanFrameReady);
+          const pane = document.getElementById('scanner');
+          if (pane && pane.classList.contains('active') && scanIframe.contentWindow && typeof scanIframe.contentWindow.startScannerFrameCamera === 'function') {
+            scanIframe.contentWindow.startScannerFrameCamera();
+          }
+        });
+      }
+    }
+    return;
+  }
+
+  if (cleanTabId === 'preload-scan') {
+    if (preloadSession && preloadSession.active && $('#preloadActiveSection').is(':visible')) {
+      if (!preloadUserPaused) {
+        await startPreloadCamera();
+      }
+    } else if ($('#outageIntakeCard').is(':visible')) {
+      if (!outageUserPaused) {
+        await startOutageCamera();
+      }
+    }
+  }
+}
+
+document.addEventListener('visibilitychange', function () {
+  if (document.hidden) {
+    releaseAllAppCameras();
+  } else {
+    const activePane = document.querySelector('#nav-tabContent .tab-pane.active');
+    if (activePane && activePane.id) {
+      handoffCameraToActiveTab(activePane.id);
+    }
+  }
 });
 
