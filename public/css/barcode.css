@@ -4147,3 +4147,185 @@ body {
   border-color: #3B82F6;
   color: #1E3A8A;
 }
+
+/* ==========================================================================
+   Shared Viewfinder Filter Pills, 2D-Wide PDF417 Reticle & Ignored Code Toast
+   ========================================================================== */
+
+.vf-shared-filter-bar {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: nowrap;
+  pointer-events: auto;
+}
+
+.vf-shared-filter-bar.vf-compact-preload {
+  left: 6px;
+  right: auto;
+  bottom: 6px;
+}
+
+.vf-fmt-pill-group {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  padding: 2px;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.vf-fmt-btn {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.84);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  line-height: 1.15;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.vf-fmt-btn.active {
+  background: #F97316;
+  color: #FFFFFF;
+  box-shadow: 0 2px 8px rgba(249, 115, 22, 0.35);
+}
+
+.vf-ocr-quick-btn {
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #FFFFFF;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.vf-shared-carrier-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: rgba(15, 23, 42, 0.72);
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='white'><path d='M5.5 7.5l4.5 4.5 4.5-4.5'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 7px center;
+  background-size: 12px;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #FFFFFF;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 4px 22px 4px 9px;
+  border-radius: 999px;
+  max-width: 145px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  outline: none;
+}
+
+.vf-shared-carrier-select option {
+  background: #0F172A;
+  color: #FFFFFF;
+}
+
+.vf-ignored-toast {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translate(-50%, -8px);
+  z-index: 9;
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #FDE68A;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 12px;
+  border-radius: 999px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.16s ease, transform 0.16s ease;
+  backdrop-filter: blur(6px);
+}
+
+.vf-ignored-toast.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* Adaptive Scan Guide Box on Generate Viewfinder (Wide Horizontal PDF417 vs Universal) */
+.gen-v2-guide-box {
+  position: absolute;
+  inset: 16px 16px 50px 16px;
+  pointer-events: none;
+  z-index: 3;
+  transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.gen-v2-guide-box.is-2d-wide {
+  top: 50%;
+  bottom: auto;
+  left: 7%;
+  right: 7%;
+  height: 116px;
+  transform: translateY(-56%);
+  border: 1px dashed rgba(249, 115, 22, 0.38);
+  border-radius: 14px;
+  box-shadow: 0 0 0 999px rgba(15, 23, 42, 0.26);
+}
+
+.gen-v2-guide-box .gen-v2-corner.tl { top: -1px; left: -1px; }
+.gen-v2-guide-box .gen-v2-corner.tr { top: -1px; right: -1px; }
+.gen-v2-guide-box .gen-v2-corner.bl { bottom: -1px; left: -1px; }
+.gen-v2-guide-box .gen-v2-corner.br { bottom: -1px; right: -1px; }
+
+/* Wide horizontal PDF417 aspect ratio for Outage & Modal reticles when 2D Only is active */
+.outage-viewfinder-card {
+  min-height: 178px;
+}
+.outage-cam-wrap {
+  height: 185px !important;
+}
+.outage-scan-reticle.is-2d-wide {
+  width: 88% !important;
+  max-width: 380px !important;
+  height: 78px !important;
+}
+.gen-scanner-reticle.is-2d-wide {
+  width: 88% !important;
+  max-width: 360px !important;
+  height: 96px !important;
+}
+.preload-scan-box.is-2d-wide {
+  left: 5% !important;
+  right: 5% !important;
+  top: 24% !important;
+  bottom: 30% !important;
+}
+
+.label-recipient-sub {
+  font-size: 11px;
+  font-weight: 700;
+  color: #334155;
+  margin-bottom: 1px;
+}

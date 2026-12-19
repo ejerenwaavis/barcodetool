@@ -279,10 +279,161 @@ function render(){
   }
 }
 
+window.bulkTaskStructuredMap = window.bulkTaskStructuredMap || new Map();
+
+function parseBulkTaskStructuredLine(rawLine) {
+  const trimmed = String(rawLine || '').trim();
+  if (!trimmed) return null;
+
+  // 1. JSON object line
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const obj = JSON.parse(trimmed);
+      const trk = String(obj.trackingNumber || obj.barcode || obj.tracking || '').trim().toUpperCase();
+      if (trk) {
+        const rawSeq = String(obj.rawSeqLabel || obj.seq || '').trim();
+        const seqLabel = rawSeq && rawSeq !== '?' ? (/^(seq|stop)/i.test(rawSeq) ? rawSeq : ('Seq #' + rawSeq)) : '';
+        const cityStateZip = [obj.city, obj.state, obj.zip].filter(Boolean).join(' ');
+        const addrLabel = [obj.streetAddress || obj.addressLine1 || obj.address, cityStateZip].filter(Boolean).join(', ');
+        const recipientName = String(obj.recipientName || obj.recipient || '').trim();
+        return { tracking: trk, seqLabel, addrLabel, recipientName };
+      }
+    } catch (e) {}
+  }
+
+  // 2. Pipe-delimited multi-field format:
+  //    "BARCODE | Seq #130 | 820 APOLLO DR, SUWANEE, GA 30024 | AVIN JHA"
+  //    OR "BARCODE | 820 APOLLO DR | AVIN JHA"
+  if (trimmed.includes('|') && (trimmed.indexOf(',') === -1 || trimmed.indexOf('|') < trimmed.indexOf(','))) {
+    const parts = trimmed.split('|').map(s => s.trim()).filter(Boolean);
+    const tracking = (parts[0] || '').toUpperCase();
+    if (!tracking) return null;
+    let seqLabel = '';
+    let addrLabel = '';
+    let recipientName = '';
+
+    const rest = parts.slice(1);
+    if (rest.length >= 1 && /^(?:seq|stop)s*#/i.test(rest[0])) {
+      seqLabel = rest[0].replace(/^stop/i, 'Seq');
+      addrLabel = rest[1] || '';
+      recipientName = rest.slice(2).join(' · ');
+    } else {
+      addrLabel = rest[0] || '';
+      recipientName = rest.slice(1).join(' · ');
+    }
+    return { tracking, seqLabel, addrLabel, recipientName };
+  }
+
+  // 3. Legacy comma + pipe format ("BARCODE, Seq #130 | 820 APOLLO DR") or plain barcode
+  const commaIdx = trimmed.indexOf(',');
+  let tracking = '';
+  let metaText = '';
+  if (commaIdx !== -1) {
+    tracking = trimmed.substring(0, commaIdx).trim().toUpperCase();
+    metaText = trimmed.substring(commaIdx + 1).trim();
+  } else {
+    tracking = trimmed.toUpperCase();
+  }
+  if (!tracking) return null;
+
+  let seqLabel = '';
+  let addrLabel = metaText;
+  let recipientName = '';
+
+  const pipeIdx = metaText.indexOf('|');
+  if (pipeIdx !== -1) {
+    const pParts = metaText.split('|').map(s => s.trim());
+    if (/^(?:seq|stop)s*#/i.test(pParts[0])) {
+      seqLabel = pParts[0].replace(/^stop/i, 'Seq');
+      addrLabel = pParts[1] || '';
+      recipientName = pParts.slice(2).join(' · ');
+    } else {
+      addrLabel = pParts[0] || '';
+      recipientName = pParts.slice(1).join(' · ');
+    }
+  } else {
+    const stopMatch = metaText.match(/^(?:\[[^\]]+\]\s*)?(Stop\s*#[0-9.?]+|Seq\s*#[0-9.?]+)\s*[-–|:]\s*(.*)$/i);
+    if (stopMatch) {
+      seqLabel = stopMatch[1].replace(/^stop/i, 'Seq');
+      addrLabel = stopMatch[2].trim();
+    }
+  }
+
+  // 4. Enrich from shared structured map or active manifest if plain barcode was entered
+  if (!addrLabel && !recipientName) {
+    const cached = window.bulkTaskStructuredMap.get(tracking);
+    if (cached) {
+      if (!seqLabel && cached.seqLabel) seqLabel = cached.seqLabel;
+      if (cached.addrLabel) addrLabel = cached.addrLabel;
+      if (cached.recipientName) recipientName = cached.recipientName;
+    } else if (typeof preloadSession !== 'undefined' && preloadSession && Array.isArray(preloadSession.packages)) {
+      const m = preloadSession.packages.find(p => String(p.barcode || '').toUpperCase() === tracking);
+      if (m) {
+        const rs = m.rawSeqLabel || m.seq;
+        if (rs && rs !== '?') seqLabel = 'Seq #' + rs;
+        addrLabel = m.fullAddress || m.cardAddress || m.addressLine1 || m.address || '';
+        recipientName = m.recipient || '';
+      }
+    }
+  }
+
+  return { tracking, seqLabel, addrLabel, recipientName };
+}
+
+window.transferItemsToBulkTask = function(rawItems, sourceLabel) {
+  const arr = Array.isArray(rawItems) ? rawItems : [];
+  if (!arr.length) {
+    showToast('No items available to send to Bulk Task', 'warn');
+    return;
+  }
+
+  const formattedLines = [];
+  arr.forEach(item => {
+    if (!item) return;
+    if (typeof item === 'string') {
+      const clean = item.trim();
+      if (clean) formattedLines.push(clean);
+      return;
+    }
+    const trk = String(item.trackingNumber || item.barcode || '').trim().toUpperCase();
+    if (!trk) return;
+    const rawSeq = String(item.rawSeqLabel || item.seq || '').trim();
+    const seqLabel = (rawSeq && rawSeq !== '?' && rawSeq !== 'null' && rawSeq !== 'undefined')
+      ? (/^(?:seq|stop)/i.test(rawSeq) ? rawSeq.replace(/^stop/i, 'Seq') : ('Seq #' + rawSeq))
+      : '';
+    const street = String(item.streetAddress || item.addressLine1 || item.address || '').trim();
+    const csz = [item.city, item.state, item.zip].filter(Boolean).join(' ').trim();
+    const addrLabel = (street && csz && !street.toUpperCase().includes(csz.toUpperCase()))
+      ? (street + ', ' + csz)
+      : (street || csz || String(item.fullAddress || item.cardAddress || '').trim());
+    const recipientName = String(item.recipientName || item.recipient || item.clientName || '').trim();
+
+    window.bulkTaskStructuredMap.set(trk, { tracking: trk, seqLabel, addrLabel, recipientName });
+
+    const segments = [trk];
+    if (seqLabel) segments.push(seqLabel);
+    if (addrLabel) segments.push(addrLabel);
+    if (recipientName) segments.push(recipientName);
+    formattedLines.push(segments.join(' | '));
+  });
+
+  if (!formattedLines.length) {
+    showToast('No valid barcodes to transfer', 'warn');
+    return;
+  }
+
+  $('#barcodesBatchText').val(formattedLines.join('\n'));
+  switchToTab('bulk-task-tab');
+  setTimeout(() => {
+    processBatch();
+    showToast('Loaded ' + formattedLines.length + ' stop(s) into Bulk Task' + (sourceLabel ? ' (' + sourceLabel + ')' : ''), 'ok');
+  }, 180);
+};
+
 async function processBatch(){
   const rawFieldText = $('#barcodesBatchText').val();
   const barcodeDisplay = $("#batchBarcodeDisplay");
-  
+
   if (barcodeDisplay.hasClass("scroll-mode")) {
     resetAutoScroll();
   }
@@ -294,44 +445,22 @@ async function processBatch(){
   const trackingData = [];
 
   lines.forEach(line => {
-    const trimmed = line.trim();
-    if (!trimmed) return;
-    const commaIdx = trimmed.indexOf(',');
-    let tracking = '';
-    let metaText = '';
-    if (commaIdx !== -1) {
-      tracking = trimmed.substring(0, commaIdx).trim().toUpperCase();
-      metaText = trimmed.substring(commaIdx + 1).trim();
-    } else {
-      tracking = trimmed.toUpperCase();
-    }
-    if (tracking) {
-      let seqLabel = '';
-      let addrLabel = metaText;
-      const pipeIdx = metaText.indexOf('|');
-      if (pipeIdx !== -1 && /seq\s*#/i.test(metaText.substring(0, pipeIdx))) {
-        seqLabel = metaText.substring(0, pipeIdx).trim();
-        addrLabel = metaText.substring(pipeIdx + 1).trim();
-      } else {
-        const stopMatch = metaText.match(/^(?:\[[^\]]+\]\s*)?(Stop\s*#[0-9.?]+|Seq\s*#[0-9.?]+)\s*[-–|:]\s*(.*)$/i);
-        if (stopMatch) {
-          seqLabel = stopMatch[1].replace(/^stop/i, 'Seq');
-          addrLabel = stopMatch[2].trim();
-        }
-      }
-      trackingData.push({ tracking, seqLabel, addrLabel });
+    const parsed = parseBulkTaskStructuredLine(line);
+    if (parsed && parsed.tracking) {
+      trackingData.push(parsed);
     }
   });
 
   const html = [];
   for (const element of trackingData) {
     count = count + 1;
-    const headerStamp = element.seqLabel ? escapeHtml(element.seqLabel) : ('Label ' + count);
+    const baseSeq = element.seqLabel ? element.seqLabel : ('Label ' + count);
+    const headerText = element.recipientName ? (baseSeq + ' · ' + element.recipientName) : baseSeq;
     const addrLine = element.addrLabel ? `<div class="label-addr-line">${escapeHtml(element.addrLabel)}</div>` : '';
     const safeCanvasId = `bbc-${count}`;
     html.push(`
-      <div class="label-card" style="background:#FFFFFF;" data-seq="${escapeHtml(headerStamp)}" data-addr="${escapeHtml(element.addrLabel || '')}">
-        <div class="label-seq-header">${headerStamp}</div>
+      <div class="label-card" style="background:#FFFFFF;" data-seq="${escapeHtml(headerText)}" data-addr="${escapeHtml(element.addrLabel || '')}">
+        <div class="label-seq-header">${escapeHtml(headerText)}</div>
         ${addrLine}
         <canvas id="${safeCanvasId}"></canvas>
       </div>
@@ -1346,14 +1475,16 @@ function applySpatialSlottingToSession() {
 
 /* -------------------------------------------------- Carrier Pattern Auto-Learner & Silent Noise Guard -------------------------------------------------- */
 
-const ONTRAC_TRACKING_REGEX = /^(1LS|C\d{2}|D\d{2}|L[A-Z]{2})[A-Z0-9]{8,}$/i;
-const SPEEDX_TRACKING_REGEX = /^SPX[A-Z0-9]{12,}$/i;
+const ONTRAC_TRACKING_REGEX = /^(?:D100\d{11}|1LS[A-Z0-9]{10,}|C\d{14}|LX[A-Z0-9]{6,}|L[A-Z]{2}\d{8,}|C\d{2}[A-Z0-9]{8,}|D\d{2}[A-Z0-9]{8,})$/i;
+const SPEEDX_TRACKING_REGEX = /^SPX[A-Z0-9]{10,}$/i;
+const GOBOLT_TRACKING_REGEX = /^(?:GB[A-Z0-9]{6,}|GOBOLT[A-Z0-9-]{5,})$/i;
 
 function normalizeCarrierModeValue(val) {
   if (!val) return 'auto';
   const v = String(val).toLowerCase().trim();
   if (v === 'ontrac') return 'ontrac';
   if (v === 'speedx') return 'speedx';
+  if (v === 'gobolt') return 'gobolt';
   if (v === 'all' || v === 'any') return 'all';
   return 'auto';
 }
@@ -1429,6 +1560,10 @@ function matchesActiveCarrierPattern(rawCode) {
 
   if (mode === 'speedx') {
     return SPEEDX_TRACKING_REGEX.test(code);
+  }
+
+  if (mode === 'gobolt') {
+    return GOBOLT_TRACKING_REGEX.test(code);
   }
 
   // mode === 'auto' (Auto-Match Manifest)
@@ -4633,25 +4768,23 @@ function handlePreloadBarcodeScan(rawCode, source = 'camera') {
     return;
   }
 
-  let code = String(rawCode || '').trim();
-  if (!code) return;
+  const rawStr = String(rawCode || '').trim();
+  if (!rawStr) return;
 
-  if (code.includes('|')) {
-    code = code.split('|')[0].trim();
-  }
-  if (code.length > 25 || code.includes('[)>')) {
-    const extractMatch = code.match(/(1LS[A-Za-z0-9]{10,}|D\d{2}[A-Za-z0-9]{9,}|C\d{2}[A-Za-z0-9]{9,}|L[A-Z]{2}[A-Za-z0-9]{8,}|SPX[A-Za-z0-9]{12,})/i);
-    if (extractMatch) code = extractMatch[0];
-  }
-  code = code.toUpperCase();
+  const parsedPayload = (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.parseShippingBarcodePayload)
+    ? StreetNormalizer.parseShippingBarcodePayload(rawStr)
+    : { trackingNumber: rawStr.split('|')[0].trim().toUpperCase() };
+  let code = String(parsedPayload.trackingNumber || '').toUpperCase().trim();
   if (!code) return;
 
   const now = Date.now();
 
-  // 1. Carrier Tracking Format Filter — SILENTLY discard non-tracking label barcodes (zips, sort codes, internal IDs)
+  // 1. Carrier Tracking Format Filter — discard non-carrier label noise without beep; flash subtle 1.5s viewfinder notice
   if (!matchesActiveCarrierPattern(code)) {
     if (source === 'manual') {
-      showToast(`Ignored non-tracking format: ${code} (Switch Carrier pill to "All" if needed)`, 'warn');
+      showToast(`Ignored non-carrier code: ${code} (Switch Carrier pill to "All" if needed)`, 'warn');
+    } else {
+      flashViewfinderIgnoredToast('preloadVfIgnoredToast', 'Ignored non-carrier code');
     }
     return;
   }
@@ -4918,23 +5051,9 @@ async function startPreloadCamera() {
     return;
   }
 
-  const FORMATS = ['code_128', 'code_39', 'code_93', 'ean_13', 'upc_a', 'qr_code', 'pdf417', 'data_matrix', 'aztec'];
-  preloadDetector = null;
-  preloadZxingReader = null;
-
-  if ('BarcodeDetector' in window) {
-    try {
-      preloadDetector = new BarcodeDetector({ formats: FORMATS });
-    } catch (e) {
-      try { preloadDetector = new BarcodeDetector(); } catch (e2) {}
-    }
-  }
-
-  if (!preloadDetector && typeof ZXing !== 'undefined') {
-    try {
-      preloadZxingReader = new ZXing.BrowserMultiFormatReader();
-    } catch (e) {}
-  }
+  preloadDetector = await createFormatLockedBarcodeDetector(sharedScannerFormatMode);
+  preloadZxingReader = !preloadDetector ? createFormatLockedZxingReader(sharedScannerFormatMode) : null;
+  syncSharedScannerFilterPillsUI();
 
   status.hide();
   preloadScanning = true;
@@ -4947,6 +5066,10 @@ async function startPreloadCamera() {
       if (!preloadScanning || preloadPaused) return;
       if (Date.now() < globalScanCooldownUntil) return;
       if (result && result.getText()) {
+        const fmt = result.getBarcodeFormat ? result.getBarcodeFormat() : '';
+        if (typeof StreetNormalizer !== 'undefined' && !StreetNormalizer.isDetectedFormatAllowed(fmt, sharedScannerFormatMode)) {
+          return;
+        }
         handlePreloadBarcodeScan(result.getText(), 'camera');
       }
     });
@@ -4978,6 +5101,9 @@ async function loopPreloadCamera() {
       if (codes && codes.length) {
         for (const c of codes) {
           if (c.rawValue) {
+            if (typeof StreetNormalizer !== 'undefined' && !StreetNormalizer.isDetectedFormatAllowed(c.format, sharedScannerFormatMode)) {
+              continue;
+            }
             handlePreloadBarcodeScan(c.rawValue, 'camera');
             if (Date.now() < globalScanCooldownUntil) break;
           }
@@ -5463,17 +5589,20 @@ function exportUniversalManifest(exportType) {
 function sendAuditedPackagesToBulkTask(pkgs) {
   const sorted = sortPackagesBySequenceNumeric(pkgs || []);
   if (!sorted.length) {
-    showToast('No packages selected for Box Scanner', 'warn');
+    showToast('No packages selected for Bulk Task', 'warn');
     return;
   }
   recordBarcodesInSessionLedger(sorted);
-  const batchLines = sorted.map(p => `${p.barcode}, Seq #${p.seq} | ${p.fullAddress || p.address}`);
-  $('#barcodesBatchText').val(batchLines.join('\n'));
-  switchToTab('bulk-task-tab');
-  setTimeout(() => {
-    processBatch();
-    showToast(`Loaded ${sorted.length} sequence-ordered barcode(s) into Box Scanner!`, 'ok');
-  }, 180);
+  const structured = sorted.map(p => ({
+    trackingNumber: p.barcode,
+    rawSeqLabel: p.rawSeqLabel || p.seq,
+    streetAddress: p.addressLine1 || p.primaryAddr || p.cardAddress || p.address,
+    city: p.city || '',
+    state: p.state || '',
+    zip: p.zip || '',
+    recipientName: p.recipient || ''
+  }));
+  window.transferItemsToBulkTask(structured, 'Manifest');
 }
 
 function sendPreloadToBulkTask() {
@@ -5512,13 +5641,35 @@ function downloadExportFile(dataRows, filename, ext) {
 
 window.sendScannerToBulkTask = function(barcodesArray) {
   if (!barcodesArray || !barcodesArray.length) return;
-  const entries = barcodesArray.filter(b => b.trim().length > 0);
-  $('#barcodesBatchText').val(entries.join('\n'));
-  switchToTab('bulk-task-tab');
-  setTimeout(() => {
-    processBatch();
-    showToast(`Loaded ${entries.length} scanned barcode(s) into Bulk Task`, 'ok');
-  }, 250);
+  window.transferItemsToBulkTask(barcodesArray, 'Scanner');
+};
+
+window.importBuiltManifestFromScanner = function(builtItems) {
+  if (!Array.isArray(builtItems) || !builtItems.length) return;
+  outageSession = {
+    active: true,
+    timestamp: Date.now(),
+    packages: builtItems.map((it, idx) => ({
+      id: 'outage_' + Date.now() + '_' + idx,
+      barcode: String(it.trackingNumber || it.barcode || '').toUpperCase(),
+      address: it.streetAddress || it.addressLine1 || '',
+      addressLine1: it.streetAddress || it.addressLine1 || '',
+      unit: it.unit || '',
+      city: it.city || '',
+      state: it.state || '',
+      zip: it.zip || '',
+      recipient: it.recipientName || it.recipient || '',
+      recipientName: it.recipientName || it.recipient || '',
+      courier: it.carrierLabel || detectCourier(it.trackingNumber || it.barcode || ''),
+      source: '2D-Payload',
+      localScanned: true,
+      seq: it.rawSeqLabel || (idx + 1),
+      timestamp: Date.now()
+    }))
+  };
+  saveOutageSession();
+  switchToTab('preload-scan-tab');
+  activateOutageAsLiveManifest();
 };
 
 function openPreloadCompleteModal() {
@@ -6312,6 +6463,9 @@ function updateOutageMetrics() {
 
 function switchManifestMode(mode) {
   if (mode === 'outage') {
+    // Requirement 3: Automatically set scanner filter to 2D Only + Valid Carriers (Auto) on Build Manifest
+    setSharedScannerFormatMode('2d');
+    setSharedScannerCarrierFilter('auto');
     $('#manifestModeUploadBtn').removeClass('active');
     $('#manifestModeOutageBtn').addClass('active');
     $('#preloadUploadCard').hide();
@@ -6507,17 +6661,37 @@ function parseOutagePayload(rawText) {
     if (unitMatch && !unit) unit = unitMatch[0].trim();
   }
 
+  // Enrich with StreetNormalizer.parseShippingBarcodePayload for ANSI MH10.8.2 PDF417 city/state/zip/recipient/street extraction
+  let city = '';
+  let state = '';
+  if (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.parseShippingBarcodePayload) {
+    const sn = StreetNormalizer.parseShippingBarcodePayload(raw);
+    if (sn) {
+      if (sn.trackingNumber) barcode = sn.trackingNumber;
+      if (sn.streetAddress && !address) { address = sn.streetAddress; hasAddress = true; }
+      if (sn.unit && !unit) unit = sn.unit;
+      if (sn.city) city = sn.city;
+      if (sn.state) state = sn.state;
+      if (sn.zip && !zip) zip = sn.zip;
+      if (sn.recipientName && !recipient) recipient = sn.recipientName;
+    }
+  }
+
   barcode = (barcode || '').toUpperCase().trim();
   const courier = detectCourier(barcode);
 
   return {
     barcode,
     address: (address || '').trim(),
+    addressLine1: (address || '').trim(),
     unit: (unit || '').trim(),
+    city: (city || '').trim(),
+    state: (state || '').trim(),
     zip: (zip || '').trim(),
     recipient: (recipient || '').trim(),
+    recipientName: (recipient || '').trim(),
     courier,
-    hasAddress
+    hasAddress: Boolean(hasAddress || address)
   };
 }
 
@@ -6590,16 +6764,23 @@ async function handleOutageBarcodeScan(rawCode, source = '2D/1D Cam') {
     $('#outageMultiAlert').hide();
   }
 
-  // 3. Create Package Record
+  // 3. Create Complete Manifest Stop Record (2D-First Auto-Population with localScanned: true)
   const newPkg = {
     id: 'outage_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
     barcode: parsed.barcode,
+    trackingNumber: parsed.barcode,
     address: parsed.address,
+    addressLine1: parsed.addressLine1 || parsed.address,
     unit: parsed.unit,
+    city: parsed.city || '',
+    state: parsed.state || '',
     zip: parsed.zip,
     recipient: parsed.recipient,
+    recipientName: parsed.recipientName || parsed.recipient || '',
     courier: parsed.courier || detectCourier(parsed.barcode),
     source: parsed.hasAddress ? '2D-Payload' : (source === 'Manual' ? 'Manual' : '1D-Barcode'),
+    localScanned: true,
+    localScannedAt: new Date().toISOString(),
     seq: multiMatchingStop ? multiMatchingStop : null,
     multiStop: isMulti,
     timestamp: Date.now()
@@ -6704,38 +6885,29 @@ async function startOutageCamera() {
     return;
   }
 
-  if (!('BarcodeDetector' in window)) {
-    if (typeof ZXing !== 'undefined') {
-      try {
-        outageZxingReader = new ZXing.BrowserMultiFormatReader();
-      } catch (e) {
-        console.warn('ZXing init error:', e);
-      }
-    }
-  } else {
-    const FORMATS = ['qr_code', 'data_matrix', 'pdf417', 'aztec', 'code_128', 'code_39', 'code_93', 'ean_13', 'upc_a'];
-    try {
-      outageDetector = new BarcodeDetector({ formats: FORMATS });
-    } catch (e) {
-      outageDetector = new BarcodeDetector();
-    }
-  }
+  outageDetector = await createFormatLockedBarcodeDetector(sharedScannerFormatMode);
+  outageZxingReader = !outageDetector ? createFormatLockedZxingReader(sharedScannerFormatMode) : null;
+  syncSharedScannerFilterPillsUI();
 
   status.hide();
   outageScanning = true;
+  $('#outageStatusBadge').text('SCANNING').removeClass('bg-light text-muted').addClass('bg-success text-white');
 
   if (outageZxingReader) {
-    outageZxingReader.decodeFromVideoElement(video, (result, err) => {
+    outageZxingReader.decodeFromVideoElement(video, (result) => {
       if (!outageScanning) return;
       if (result && result.getText()) {
         const cVal = result.getText();
+        const fmt = result.getBarcodeFormat ? result.getBarcodeFormat() : '';
+        const validated = validateCameraScanWithSharedFilters(cVal, fmt, 'outageVfIgnoredToast');
+        if (!validated) return;
         const now = Date.now();
-        if (cVal === outageLastCode && (now - outageLastCodeTime) < OUTAGE_REPEAT_WINDOW) {
+        if (validated.trackingNumber === outageLastCode && (now - outageLastCodeTime) < OUTAGE_REPEAT_WINDOW) {
           return;
         }
-        outageLastCode = cVal;
+        outageLastCode = validated.trackingNumber;
         outageLastCodeTime = now;
-        handleOutageBarcodeScan(cVal, '2D/1D Cam');
+        handleOutageBarcodeScan(cVal, sharedScannerFormatMode === '2d' ? '2D-Cam' : 'Camera');
       }
     });
   } else {
@@ -6768,19 +6940,24 @@ async function loopOutageCamera() {
       if (codes && codes.length) {
         for (const c of codes) {
           if (c.rawValue) {
+            const validated = validateCameraScanWithSharedFilters(c.rawValue, c.format || '', 'outageVfIgnoredToast');
+            if (!validated) continue;
             const now = Date.now();
-            if (c.rawValue === outageLastCode && (now - outageLastCodeTime) < OUTAGE_REPEAT_WINDOW) {
+            if (validated.trackingNumber === outageLastCode && (now - outageLastCodeTime) < OUTAGE_REPEAT_WINDOW) {
               continue;
             }
-            outageLastCode = c.rawValue;
+            outageLastCode = validated.trackingNumber;
             outageLastCodeTime = now;
-            handleOutageBarcodeScan(c.rawValue, '2D/1D Cam');
+            handleOutageBarcodeScan(c.rawValue, sharedScannerFormatMode === '2d' ? '2D-Cam' : 'Camera');
+            break;
           }
         }
       }
     } catch (e) {}
   }
-  requestAnimationFrame(loopOutageCamera);
+  if (outageScanning) {
+    requestAnimationFrame(loopOutageCamera);
+  }
 }
 
 // --------------------- OCR Fallback & Snap Photo ---------------------
@@ -7093,12 +7270,16 @@ function activateOutageAsLiveManifest() {
       id: p.id || ('pkg_' + Date.now() + '_' + idx),
       barcode: p.barcode,
       seq: String(p.seq || idx + 1),
-      address: [p.address, p.unit, p.zip].filter(Boolean).join(', '),
+      address: [p.address, p.unit, p.city, p.state, p.zip].filter(Boolean).join(', '),
+      fullAddress: [p.address, p.unit, p.city, p.state, p.zip].filter(Boolean).join(', '),
       cardAddress: [p.address, p.unit, p.zip].filter(Boolean).join(', '),
-      addressLine1: [p.address, p.unit].filter(Boolean).join(', '),
-      primaryAddr: p.address || '',
+      addressLine1: [p.addressLine1 || p.address, p.unit].filter(Boolean).join(' '),
+      primaryAddr: p.addressLine1 || p.address || '',
       unit: p.unit || '',
+      city: p.city || '',
+      state: p.state || '',
       zip: p.zip || '',
+      recipient: p.recipientName || p.recipient || '',
       carrierStatus: '',
       carrierEventTime: '',
       rawLastEvent: '',
@@ -7131,6 +7312,7 @@ function activateOutageAsLiveManifest() {
     active: true
   };
 
+  applySpatialSlottingToSession();
   savePreloadSession();
   renderPreloadSessionUI();
 
@@ -7196,7 +7378,7 @@ function exportOutageManifest(format) {
 
 function syncOutageToBulkTask() {
   if (!outageSession || !outageSession.packages || !outageSession.packages.length) {
-    showToast('No packages in intake to send to Box Scanner', 'warn');
+    showToast('No packages in Build Manifest to send to Bulk Task', 'warn');
     return;
   }
 
@@ -7206,28 +7388,17 @@ function syncOutageToBulkTask() {
     return nA - nB;
   });
 
-  const lines = sorted.map((p, idx) => {
-    const stopNum = p.seq || (idx + 1);
-    const addr = [p.address, p.unit].filter(Boolean).join(' ') || 'Package';
-    return `${p.barcode}, Stop #${stopNum} - ${addr}`;
-  });
+  const structured = sorted.map((p, idx) => ({
+    trackingNumber: p.barcode,
+    rawSeqLabel: p.seq || (idx + 1),
+    streetAddress: [p.addressLine1 || p.address, p.unit].filter(Boolean).join(' '),
+    city: p.city || '',
+    state: p.state || '',
+    zip: p.zip || '',
+    recipientName: p.recipientName || p.recipient || ''
+  }));
 
-  $('#barcodesBatchText').val(lines.join('\n'));
-
-  // Switch to Bulk Task tab
-  const bulkTabBtn = document.getElementById('bulk-task-tab');
-  if (bulkTabBtn) {
-    if (typeof bootstrap !== 'undefined' && bootstrap.Tab) {
-      bootstrap.Tab.getOrCreateInstance(bulkTabBtn).show();
-    } else {
-      $(bulkTabBtn).tab('show');
-    }
-  }
-
-  setTimeout(() => {
-    processBatch();
-    showToast(`⚡ Loaded ${sorted.length} packages into Box Scanner in stop order! Ready to scan off screen.`, 'ok');
-  }, 300);
+  window.transferItemsToBulkTask(structured, 'Build Manifest');
 }
 
 // --------------------- Interactive Table Rendering & Modal Editing ---------------------
@@ -7268,7 +7439,7 @@ function renderOutageTable() {
             ${escapeHtml(pkg.address || 'Address pending')} ${pkg.unit ? '<span class="text-muted small">' + escapeHtml(pkg.unit) + '</span>' : ''}
           </div>
           <div class="small text-muted" style="font-size:10.5px;">
-            ${escapeHtml(pkg.courier || 'General')} ${sourceBadge}
+            ${pkg.recipient ? '<strong class="text-dark">' + escapeHtml(pkg.recipient) + '</strong> · ' : ''}${pkg.city ? escapeHtml(pkg.city + (pkg.state ? ', ' + pkg.state : '')) + ' · ' : ''}${escapeHtml(pkg.courier || 'General')} ${sourceBadge}
           </div>
         </td>
         <td>
@@ -7490,29 +7661,12 @@ async function openGenerateScanner(targetInputId, onDecodeCallback, scanMode = '
     return;
   }
 
-  // Multi-symbology decoder setup with safe BarcodeDetector -> ZXing fallback
-  const FORMATS = ['code_128', 'code_39', 'code_93', 'ean_13', 'upc_a', 'qr_code', 'pdf417', 'data_matrix', 'aztec'];
-  genDetector = null;
-  genZxingReader = null;
-
-  if ('BarcodeDetector' in window) {
-    try {
-      genDetector = new BarcodeDetector({ formats: FORMATS });
-    } catch (e) {
-      try { genDetector = new BarcodeDetector(); } catch (e2) { genDetector = null; }
-    }
-  }
-
-  if (!genDetector && typeof ZXing !== 'undefined') {
-    try {
-      genZxingReader = new ZXing.BrowserMultiFormatReader();
-    } catch (e) {
-      console.warn('ZXing init error:', e);
-    }
-  }
+  genDetector = await createFormatLockedBarcodeDetector(sharedScannerFormatMode);
+  genZxingReader = !genDetector ? createFormatLockedZxingReader(sharedScannerFormatMode) : null;
+  syncSharedScannerFilterPillsUI();
 
   genScanning = true;
-  statusSpan.text('Point lens at 1D Barcode or 2D QR / PDF417...');
+  statusSpan.text(sharedScannerFormatMode === '2d' ? '2D Only · Point lens at PDF417 or QR...' : 'Point lens at barcode...');
 
   if (genDetector) {
     loopGenerateCamera();
@@ -7526,6 +7680,8 @@ async function openGenerateScanner(targetInputId, onDecodeCallback, scanMode = '
           const rawFmt = result.getBarcodeFormat();
           fmtName = (rawFmt !== undefined && rawFmt !== null) ? String(rawFmt) : '';
         } catch (e) {}
+        const validated = validateCameraScanWithSharedFilters(text, fmtName, 'genModalVfIgnoredToast');
+        if (!validated) return;
         handleGenerateScanResult(text, fmtName);
       }
     });
@@ -7544,6 +7700,8 @@ async function loopGenerateCamera() {
       if (codes && codes.length) {
         for (const c of codes) {
           if (c.rawValue) {
+            const validated = validateCameraScanWithSharedFilters(c.rawValue, c.format || '', 'genModalVfIgnoredToast');
+            if (!validated) continue;
             handleGenerateScanResult(c.rawValue, c.format || '');
             return;
           }
@@ -8843,23 +9001,9 @@ async function startGenLiveCamera() {
     return;
   }
 
-  const FORMATS = ['code_128', 'code_39', 'code_93', 'ean_13', 'upc_a', 'qr_code', 'pdf417', 'data_matrix', 'aztec'];
-  genLiveDetector = null;
-  genLiveZxing = null;
-
-  if ('BarcodeDetector' in window) {
-    try {
-      genLiveDetector = new BarcodeDetector({ formats: FORMATS });
-    } catch (e) {
-      try { genLiveDetector = new BarcodeDetector(); } catch (e2) { genLiveDetector = null; }
-    }
-  }
-
-  if (!genLiveDetector && typeof ZXing !== 'undefined') {
-    try {
-      genLiveZxing = new ZXing.BrowserMultiFormatReader();
-    } catch (e) {}
-  }
+  genLiveDetector = await createFormatLockedBarcodeDetector(sharedScannerFormatMode);
+  genLiveZxing = !genLiveDetector ? createFormatLockedZxingReader(sharedScannerFormatMode) : null;
+  syncSharedScannerFilterPillsUI();
 
   genLiveScanning = true;
   genLiveTorchOn = false;
@@ -8876,6 +9020,8 @@ async function startGenLiveCamera() {
           const rf = result.getBarcodeFormat();
           fmt = (rf !== undefined && rf !== null) ? String(rf) : '';
         } catch (e) {}
+        const validated = validateCameraScanWithSharedFilters(result.getText(), fmt, 'genVfIgnoredToast');
+        if (!validated) return;
         onGenLiveDecoded(result.getText(), fmt);
       }
     });
@@ -8891,6 +9037,8 @@ async function loopGenLiveCamera() {
       if (codes && codes.length) {
         for (const c of codes) {
           if (c.rawValue) {
+            const validated = validateCameraScanWithSharedFilters(c.rawValue, c.format || '', 'genVfIgnoredToast');
+            if (!validated) continue;
             onGenLiveDecoded(c.rawValue, c.format || '');
             return;
           }
@@ -8992,12 +9140,23 @@ function enrichGenerateStopInfo(rawInput) {
   let trackingClean = rawTrimmed;
   let streetAddr = '';
   let clientName = '';
+  let cityStateZip = '';
+  let isUrlPayload = rawTrimmed.startsWith('http://') || rawTrimmed.startsWith('https://');
 
   if (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.parseShippingBarcodePayload) {
     const parsed = StreetNormalizer.parseShippingBarcodePayload(rawTrimmed);
-    if (parsed && parsed.trackingBarcode) trackingClean = parsed.trackingBarcode.trim();
-    if (parsed && parsed.streetAddress) streetAddr = parsed.streetAddress.trim();
-    if (parsed && parsed.clientName) clientName = parsed.clientName.trim();
+    if (parsed) {
+      if (parsed.trackingNumber) trackingClean = parsed.trackingNumber.trim();
+      if (parsed.streetAddress) {
+        streetAddr = [parsed.streetAddress, parsed.unit].filter(Boolean).join(' ').trim();
+      }
+      if (parsed.recipientName) clientName = parsed.recipientName.trim();
+      const cszParts = [
+        parsed.city,
+        [parsed.state, parsed.zip].filter(Boolean).join(' ')
+      ].filter(Boolean).join(', ');
+      if (cszParts) cityStateZip = cszParts;
+    }
   } else if (typeof parseOutagePayload === 'function') {
     const parsed = parseOutagePayload(rawTrimmed);
     if (parsed && parsed.barcode) trackingClean = parsed.barcode.trim();
@@ -9026,16 +9185,22 @@ function enrichGenerateStopInfo(rawInput) {
   if (stopSeq && clientName) {
     subLine = 'Stop #' + stopSeq + ' - ' + clientName;
   } else if (stopSeq) {
-    subLine = 'Stop #' + stopSeq;
+    subLine = 'Stop #' + stopSeq + (cityStateZip ? ' · ' + cityStateZip : '');
+  } else if (clientName && cityStateZip) {
+    subLine = clientName + ' · ' + cityStateZip;
   } else if (clientName) {
     subLine = clientName;
+  } else if (cityStateZip) {
+    subLine = cityStateZip;
   }
 
   return {
     raw: rawTrimmed,
-    trackingClean: trackingClean || rawTrimmed,
+    qrCleanPayload: isUrlPayload ? rawTrimmed : (trackingClean || rawTrimmed),
+    trackingClean: trackingClean || rawTrimmed.slice(0, 32),
     streetAddr: streetAddr ? streetAddr.toUpperCase() : '',
     clientName,
+    cityStateZip,
     stopSeq,
     matched,
     subLine
@@ -9049,8 +9214,9 @@ function openGenManagementSheet(rawValue, preferredFormat = 'barcode', skipCamer
   const info = enrichGenerateStopInfo(rawValue);
   const upperTracking = info.trackingClean.toUpperCase();
 
+  // Never dump raw giant 2D PDF417 control strings into Code 128; always populate extracted trackingNumber
   $('#barcodeNumber').val(upperTracking);
-  $('#qrInput').val(preferredFormat === 'qr' ? info.raw : info.trackingClean);
+  $('#qrInput').val(preferredFormat === 'qr' ? info.qrCleanPayload : upperTracking);
   $('#generateStreetClientLabel').val(info.streetAddr);
   $('#generateStopLabelHidden').val(info.subLine);
   $('#generateClientNameHidden').val(info.clientName);
@@ -9289,4 +9455,248 @@ async function exportGenHeroLabelPng() {
 
   showToast('Exported ' + filename, 'ok');
 }
+
+
+/* ==========================================================================
+   Shared Scanner Format Locking (2D Only / 1D Only / All) & Carrier Guard
+   ========================================================================== */
+
+const SHARED_SCAN_FORMAT_LS_KEY = 'aced_scanner_format_mode_v1';
+const SHARED_SCAN_CARRIER_LS_KEY = 'aced_scanner_carrier_filter_v1';
+
+// Default to '2d' (2D Only) and 'auto' (Valid Carriers Auto) per specification
+let sharedScannerFormatMode = (function () {
+  try {
+    const saved = localStorage.getItem(SHARED_SCAN_FORMAT_LS_KEY);
+    if (saved === '1d' || saved === 'all' || saved === '2d') return saved;
+  } catch (e) {}
+  return '2d';
+})();
+
+let sharedScannerCarrierFilter = (function () {
+  try {
+    const saved = localStorage.getItem(SHARED_SCAN_CARRIER_LS_KEY);
+    if (saved && ['auto', 'ontrac', 'speedx', 'gobolt', 'any'].includes(saved)) return saved;
+  } catch (e) {}
+  return 'auto';
+})();
+
+const vfIgnoredToastTimers = {};
+let lastIgnoredCodeNotice = '';
+let lastIgnoredCodeNoticeAt = 0;
+
+function flashViewfinderIgnoredToast(toastElId, message) {
+  const el = document.getElementById(toastElId);
+  if (!el) return;
+  el.textContent = message || 'Ignored non-carrier code';
+  el.classList.add('is-visible');
+  if (vfIgnoredToastTimers[toastElId]) {
+    clearTimeout(vfIgnoredToastTimers[toastElId]);
+  }
+  vfIgnoredToastTimers[toastElId] = setTimeout(() => {
+    el.classList.remove('is-visible');
+  }, 1500);
+}
+
+async function createFormatLockedBarcodeDetector(formatMode) {
+  if (!('BarcodeDetector' in window)) return null;
+  const profile = (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.getScannerFormats)
+    ? StreetNormalizer.getScannerFormats(formatMode)
+    : { barcodeDetector: ['pdf417', 'qr_code', 'data_matrix', 'aztec'] };
+
+  let desired = profile.barcodeDetector.slice();
+  if (typeof BarcodeDetector.getSupportedFormats === 'function') {
+    try {
+      const supported = await BarcodeDetector.getSupportedFormats();
+      if (Array.isArray(supported) && supported.length) {
+        const supSet = new Set(supported.map(s => String(s).toLowerCase()));
+        desired = desired.filter(f => supSet.has(f));
+      }
+    } catch (e) {}
+  }
+
+  if (!desired.length) return null;
+  try {
+    return new BarcodeDetector({ formats: desired });
+  } catch (e) {
+    // Fallback without maxicode if browser threw on an unknown enum name
+    const safeSub = desired.filter(f => f !== 'maxicode');
+    if (!safeSub.length) return null;
+    try {
+      return new BarcodeDetector({ formats: safeSub });
+    } catch (e2) {
+      return null;
+    }
+  }
+}
+
+function createFormatLockedZxingReader(formatMode) {
+  if (typeof ZXing === 'undefined' || !ZXing.BrowserMultiFormatReader) return null;
+  const profile = (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.getScannerFormats)
+    ? StreetNormalizer.getScannerFormats(formatMode)
+    : { zxing: ['PDF_417', 'QR_CODE', 'DATA_MATRIX', 'AZTEC', 'MAXICODE'] };
+
+  try {
+    if (ZXing.DecodeHintType && ZXing.BarcodeFormat) {
+      const fmtEnums = profile.zxing
+        .map(name => ZXing.BarcodeFormat[name])
+        .filter(v => v !== undefined && v !== null);
+      if (fmtEnums.length) {
+        const hints = new Map();
+        hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, fmtEnums);
+        return new ZXing.BrowserMultiFormatReader(hints);
+      }
+    }
+    return new ZXing.BrowserMultiFormatReader();
+  } catch (e) {
+    return null;
+  }
+}
+
+function syncSharedScannerFilterPillsUI() {
+  const mode = (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.normalizeScannerFormatMode)
+    ? StreetNormalizer.normalizeScannerFormatMode(sharedScannerFormatMode)
+    : sharedScannerFormatMode;
+  const is2D = mode === '2d';
+
+  // Sync all Format Mode buttons across Generate, Outage/Build Manifest, Preload, and Modal viewfinders
+  document.querySelectorAll('[data-shared-fmt]').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-shared-fmt') === mode);
+  });
+
+  // Sync all shared Carrier Filter <select> pills
+  document.querySelectorAll('.vf-shared-carrier-select').forEach(sel => {
+    if (sel.value !== sharedScannerCarrierFilter) {
+      sel.value = sharedScannerCarrierFilter;
+    }
+  });
+
+  // Toggle wider horizontal PDF417 aspect-ratio scan guide boxes when 2D Only is active
+  ['genLiveViewfinder', 'genLiveGuideBox', 'outageScanBox', 'genModalReticle', 'preloadScanBox'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle('is-2d-wide', is2D);
+  });
+
+  // Update helper text hints cleanly
+  const genTitle = document.getElementById('genLiveHelperTitle');
+  const genSub = document.getElementById('genLiveHelperSub');
+  if (genTitle && genSub) {
+    if (mode === '2d') {
+      genTitle.textContent = genCaptureMode === 'qr' ? 'Scan a QR code' : 'Scan 2D PDF417 or QR';
+      genSub.textContent = '2D Only active — ignores 1D bars so PDF417 / QR decodes cleanly';
+    } else if (mode === '1d') {
+      genTitle.textContent = 'Scan 1D Barcode';
+      genSub.textContent = '1D Only active — point camera at linear tracking barcode';
+    } else {
+      genTitle.textContent = 'Scan 1D or 2D Barcode';
+      genSub.textContent = 'Point your camera at any barcode or enter manually';
+    }
+  }
+
+  const outageStatus = document.getElementById('outageCamStatusText');
+  if (outageStatus && outageScanning) {
+    outageStatus.textContent = mode === '2d'
+      ? '2D Only · Align wide PDF417 / QR'
+      : (mode === '1d' ? '1D Only · Align linear bars' : 'All Formats · Align 1D / 2D');
+  }
+}
+
+async function setSharedScannerFormatMode(newMode) {
+  sharedScannerFormatMode = (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.normalizeScannerFormatMode)
+    ? StreetNormalizer.normalizeScannerFormatMode(newMode)
+    : (['2d', '1d', 'all'].includes(newMode) ? newMode : '2d');
+
+  try { localStorage.setItem(SHARED_SCAN_FORMAT_LS_KEY, sharedScannerFormatMode); } catch (e) {}
+  syncSharedScannerFilterPillsUI();
+
+  // Broadcast to embedded scanner.html iframe if mounted
+  try {
+    document.querySelectorAll('iframe').forEach(frame => {
+      if (frame.contentWindow && typeof frame.contentWindow.syncFromParentScannerPrefs === 'function') {
+        frame.contentWindow.syncFromParentScannerPrefs(sharedScannerFormatMode, sharedScannerCarrierFilter);
+      }
+    });
+  } catch (e) {}
+
+  // Hot-swap active detectors without interrupting getUserMedia video streams!
+  if (genLiveScanning) {
+    if (genLiveDetector) {
+      genLiveDetector = await createFormatLockedBarcodeDetector(sharedScannerFormatMode);
+    } else if (genLiveZxing) {
+      stopGenLiveCamera();
+      startGenLiveCamera();
+    }
+  }
+  if (outageScanning) {
+    if (outageDetector) {
+      outageDetector = await createFormatLockedBarcodeDetector(sharedScannerFormatMode);
+    } else if (outageZxingReader) {
+      stopOutageCamera();
+      startOutageCamera();
+    }
+  }
+  if (typeof preloadScanning !== 'undefined' && preloadScanning) {
+    if (preloadDetector) {
+      preloadDetector = await createFormatLockedBarcodeDetector(sharedScannerFormatMode);
+    } else if (preloadZxingReader) {
+      stopPreloadCamera();
+      startPreloadCamera();
+    }
+  }
+  if (genScanning) {
+    if (genDetector) {
+      genDetector = await createFormatLockedBarcodeDetector(sharedScannerFormatMode);
+    }
+  }
+}
+
+function setSharedScannerCarrierFilter(newCarrier) {
+  sharedScannerCarrierFilter = (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.normalizeCarrierFilterValue)
+    ? StreetNormalizer.normalizeCarrierFilterValue(newCarrier)
+    : (newCarrier || 'auto');
+
+  try { localStorage.setItem(SHARED_SCAN_CARRIER_LS_KEY, sharedScannerCarrierFilter); } catch (e) {}
+
+  // Also keep Preload carrier pill aligned when compatible
+  if (typeof setPreloadCarrierMode === 'function') {
+    const mappedPreload = sharedScannerCarrierFilter === 'any' ? 'all' : sharedScannerCarrierFilter;
+    preloadCarrierMode = normalizeCarrierModeValue(mappedPreload);
+    if (typeof updateCarrierPillUI === 'function') updateCarrierPillUI();
+  }
+
+  syncSharedScannerFilterPillsUI();
+
+  try {
+    document.querySelectorAll('iframe').forEach(frame => {
+      if (frame.contentWindow && typeof frame.contentWindow.syncFromParentScannerPrefs === 'function') {
+        frame.contentWindow.syncFromParentScannerPrefs(sharedScannerFormatMode, sharedScannerCarrierFilter);
+      }
+    });
+  } catch (e) {}
+}
+
+function validateCameraScanWithSharedFilters(rawText, detectedFormat, ignoredToastId) {
+  if (!rawText) return null;
+  if (typeof StreetNormalizer !== 'undefined') {
+    if (!StreetNormalizer.isDetectedFormatAllowed(detectedFormat, sharedScannerFormatMode)) {
+      return null; // Strictly exclude disallowed 1D/2D symbologies silently
+    }
+    const check = StreetNormalizer.isValidCarrierScan(rawText, sharedScannerCarrierFilter);
+    if (!check.valid) {
+      const now = Date.now();
+      if (rawText !== lastIgnoredCodeNotice || (now - lastIgnoredCodeNoticeAt) > 1200) {
+        lastIgnoredCodeNotice = rawText;
+        lastIgnoredCodeNoticeAt = now;
+        flashViewfinderIgnoredToast(ignoredToastId, 'Ignored non-carrier code');
+      }
+      return null;
+    }
+    return check;
+  }
+  return { valid: true, trackingNumber: String(rawText).trim().toUpperCase(), parsed: { trackingNumber: String(rawText).trim().toUpperCase() } };
+}
+
+$(document).ready(function () {
+  syncSharedScannerFilterPillsUI();
+});
 

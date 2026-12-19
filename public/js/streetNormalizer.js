@@ -13,6 +13,15 @@
     { id: 'zone_c', name: 'Zone C', shortLabel: 'C', color: '#3b82f6', driverName: '', isRemainderZone: false, streets: [] }
   ];
 
+  const US_STATES = new Set([
+    'AL', 'AK', 'AZ', 'AR', 'CA', 'CO', 'CT', 'DE', 'FL', 'GA',
+    'HI', 'ID', 'IL', 'IN', 'IA', 'KS', 'KY', 'LA', 'ME', 'MD',
+    'MA', 'MI', 'MN', 'MS', 'MO', 'MT', 'NE', 'NV', 'NH', 'NJ',
+    'NM', 'NY', 'NC', 'ND', 'OH', 'OK', 'OR', 'PA', 'RI', 'SC',
+    'SD', 'TN', 'TX', 'UT', 'VT', 'VA', 'WA', 'WV', 'WI', 'WY',
+    'DC', 'PR', 'VI'
+  ]);
+
   const SUFFIX_MAP = {
     STREET: 'ST',
     STR: 'ST',
@@ -69,13 +78,89 @@
     TRCE: 'TRCE',
     VIEW: 'VW',
     VW: 'VW',
-    WALK: 'WALK'
+    WALK: 'WALK',
+    LOOP: 'LOOP'
   };
 
+  /* ------------------------------------------------------------------------
+     1. Scanner Format Locking (2D Only vs 1D Only vs All)
+     ------------------------------------------------------------------------ */
+
+  const SCANNER_FORMAT_PROFILES = {
+    '2d': {
+      barcodeDetector: ['pdf417', 'qr_code', 'data_matrix', 'aztec', 'maxicode'],
+      zxing: ['PDF_417', 'QR_CODE', 'DATA_MATRIX', 'AZTEC', 'MAXICODE']
+    },
+    '1d': {
+      barcodeDetector: ['code_128', 'code_39', 'itf', 'upc_a', 'ean_13'],
+      zxing: ['CODE_128', 'CODE_39', 'ITF', 'UPC_A', 'EAN_13']
+    },
+    'all': {
+      barcodeDetector: ['pdf417', 'qr_code', 'data_matrix', 'aztec', 'maxicode', 'code_128', 'code_39', 'itf', 'upc_a', 'ean_13'],
+      zxing: ['PDF_417', 'QR_CODE', 'DATA_MATRIX', 'AZTEC', 'MAXICODE', 'CODE_128', 'CODE_39', 'ITF', 'UPC_A', 'EAN_13']
+    }
+  };
+
+  const FORMAT_TOKENS_2D = new Set(['pdf417', 'pdf_417', 'qr_code', 'qrcode', 'qr', 'data_matrix', 'datamatrix', 'aztec', 'maxicode']);
+  const FORMAT_TOKENS_1D = new Set(['code_128', 'code128', 'code_39', 'code39', 'code_93', 'code93', 'itf', 'ean_13', 'ean13', 'ean_8', 'ean8', 'upc_a', 'upca', 'upc_e', 'upce', 'codabar', 'rss_14', 'rss_expanded']);
+
+  function normalizeScannerFormatMode(mode) {
+    const m = String(mode || '').toLowerCase().trim();
+    if (m === '1d' || m === '1d_only') return '1d';
+    if (m === 'all' || m === 'both') return 'all';
+    return '2d';
+  }
+
+  function getScannerFormats(formatMode) {
+    const mode = normalizeScannerFormatMode(formatMode);
+    return SCANNER_FORMAT_PROFILES[mode] || SCANNER_FORMAT_PROFILES['2d'];
+  }
+
+  function resolveZxingFormatName(rawFormat, zxingGlobal) {
+    if (rawFormat === null || rawFormat === undefined || rawFormat === '') return '';
+    if (typeof rawFormat === 'string' && !/^\d+$/.test(rawFormat)) {
+      return rawFormat.toLowerCase().trim();
+    }
+    const num = Number(rawFormat);
+    const zx = zxingGlobal || (typeof ZXing !== 'undefined' ? ZXing : null);
+    if (Number.isFinite(num) && zx && zx.BarcodeFormat) {
+      const keys = Object.keys(zx.BarcodeFormat);
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (zx.BarcodeFormat[k] === num && isNaN(Number(k))) {
+          return k.toLowerCase();
+        }
+      }
+    }
+    return String(rawFormat).toLowerCase().trim();
+  }
+
   /**
-   * Parse Address Line 1 into { houseNumber, normalizedStreet }
-   * Strips leading house numbers, trailing unit/apt tokens, and standardizes suffixes in uppercase.
+   * Post-decode guard ensuring 1D codes never slip through when 2D Only is active (and vice versa),
+   * even if a browser's native BarcodeDetector ignores constructor format filters.
    */
+  function isDetectedFormatAllowed(detectedFormat, formatMode, zxingGlobal) {
+    const mode = normalizeScannerFormatMode(formatMode);
+    if (mode === 'all') return true;
+    const fmt = resolveZxingFormatName(detectedFormat, zxingGlobal);
+    if (!fmt) return true;
+    if (mode === '2d') {
+      if (FORMAT_TOKENS_1D.has(fmt)) return false;
+      if (FORMAT_TOKENS_2D.has(fmt)) return true;
+      return !(/128|39|93|ean|upc|itf|codabar/i.test(fmt));
+    }
+    if (mode === '1d') {
+      if (FORMAT_TOKENS_2D.has(fmt)) return false;
+      if (FORMAT_TOKENS_1D.has(fmt)) return true;
+      return !(/pdf|qr|matrix|aztec|maxi/i.test(fmt));
+    }
+    return true;
+  }
+
+  /* ------------------------------------------------------------------------
+     2. Address Normalizer & Spatial Slotting Engine
+     ------------------------------------------------------------------------ */
+
   function normalizeStreetAddress(addressLine1) {
     const raw = String(addressLine1 || '').trim();
     if (!raw) {
@@ -132,10 +217,6 @@
     };
   }
 
-  /**
-   * Ensure zoneConfig always has seeded default zones (Zone A, Zone B, Zone C),
-   * clean deduplicated street lists, and at most one Remainder Zone.
-   */
   function ensureZoneConfig(rawCfg) {
     const cfg = (rawCfg && typeof rawCfg === 'object') ? rawCfg : {};
     const out = {
@@ -190,10 +271,6 @@
     return out;
   }
 
-  /**
-   * Parse Seq No into { rawSeqLabel, baseStopNum, subStopNum, isDecimalAddition, numericSeq }
-   * Never mutates rawSeqLabel.
-   */
   function parseSeqNoParts(rawSeq) {
     const rawStr = String(rawSeq === null || rawSeq === undefined ? '' : rawSeq).trim();
     if (!rawStr || rawStr === '?' || rawStr === '--') {
@@ -236,17 +313,12 @@
     };
   }
 
-  /**
-   * Address-Only Spatial Slotting, Remainder Zone Resolution & Continuous effectiveOrderKey Engine.
-   * Never uses Lat/Lng or external geocoding APIs, and NEVER alters rawSeqLabel.
-   */
   function computeSpatialSlotting(packages, zoneConfig, options) {
     const list = Array.isArray(packages) ? packages : [];
     const cfg = ensureZoneConfig(zoneConfig);
     const zones = cfg.zones;
     const opts = options || {};
 
-    // Determine active Remainder / Catch-All Zone (session override OR zone.isRemainderZone)
     let remainderZone = null;
     if (opts.remainderZoneId) {
       remainderZone = zones.find(z => z.id === opts.remainderZoneId) || null;
@@ -255,7 +327,6 @@
       remainderZone = zones.find(z => z.isRemainderZone) || null;
     }
 
-    // Build street -> zone(s) index preserving ordered index in each zone.streets
     const streetToZones = new Map();
     zones.forEach((z) => {
       if (!z || !z.id) return;
@@ -268,7 +339,6 @@
       });
     });
 
-    // Pre-parse street and sequence parts on every package (keeping rawSeqLabel immutable)
     list.forEach((pkg, idx) => {
       const addrForParse = pkg.addressLine1 || pkg.primaryAddr || pkg.address || '';
       const parsedAddr = normalizeStreetAddress(addrForParse);
@@ -289,7 +359,6 @@
     const integerStopsByStreet = new Map();
     const integerStopsByZoneStreet = new Map();
 
-    // PASS 1: Base Integer Stops (isDecimalAddition === false)
     list.forEach((pkg) => {
       if (pkg.isDecimalAddition) return;
 
@@ -321,7 +390,6 @@
       }
     });
 
-    // Multi-zone street tie-breaker using closest houseNumber to existing stops on that street
     list.forEach((pkg) => {
       if (pkg.isDecimalAddition || !pkg.normalizedStreet) return;
       const streetMatches = streetToZones.get(pkg.normalizedStreet) || [];
@@ -345,7 +413,6 @@
       pkg.assignedZoneId = bestZoneId;
     });
 
-    // Index integer stops by (zoneId + '|' + normalizedStreet)
     list.forEach((pkg) => {
       if (pkg.isDecimalAddition || !pkg.normalizedStreet || !pkg.assignedZoneId || pkg.assignedZoneId === 'unassigned') return;
       const key = pkg.assignedZoneId + '|' + pkg.normalizedStreet;
@@ -373,8 +440,6 @@
       return best;
     }
 
-    // Fractional slot allocator so multiple packages anchored to the same integer stop
-    // receive strictly increasing continuous keys (e.g., 207.001, 207.002) < 207.49
     const anchorCounters = new Map();
     function nextFractionalOffset(bucketKey) {
       const nextRank = (anchorCounters.get(bucketKey) || 0) + 1;
@@ -382,7 +447,6 @@
       return Math.min(nextRank * 0.001, 0.489);
     }
 
-    // Sort decimal additions deterministically before slotting so fractional offsets preserve subStop / origIndex order
     const decimalStops = list
       .filter(p => p.isDecimalAddition)
       .sort((a, b) => {
@@ -392,12 +456,9 @@
         return (a.origIndex || 0) - (b.origIndex || 0);
       });
 
-    // Track first decimal stop per unmapped street so multi-package decimal-only streets also stay grouped
     const firstUnanchoredDecimalByStreet = new Map();
 
-    // PASS 2: Deterministic Slotting for Decimal / Late-Wave Stops
     decimalStops.forEach((pkg) => {
-      // Priority 1: Same-Street Integer Anchor in Active Manifest (Highest Priority)
       const sameStreetCandidates = pkg.normalizedStreet ? (integerStopsByStreet.get(pkg.normalizedStreet) || []) : [];
       const nearestSameStreet = pickClosestAnchor(sameStreetCandidates, pkg);
 
@@ -422,7 +483,6 @@
         return;
       }
 
-      // Priority 2: Ordered Street Memory Neighbor Anchor (Preceding or Following Street in Zone Memory)
       const zoneEntries = pkg.normalizedStreet ? (streetToZones.get(pkg.normalizedStreet) || []) : [];
       if (zoneEntries.length > 0) {
         let precedingAnchor = null;
@@ -433,7 +493,6 @@
           const z = entry.zone;
           const orderedStreets = Array.isArray(z.streets) ? z.streets : [];
 
-          // 2a. Walk backward for nearest preceding street present in today's manifest
           for (let i = entry.index - 1; i >= 0; i--) {
             const prevNorm = normalizeStreetAddress(orderedStreets[i]).normalizedStreet || String(orderedStreets[i]).toUpperCase().trim();
             if (!prevNorm) continue;
@@ -447,7 +506,6 @@
           }
           if (precedingAnchor) break;
 
-          // 2b. Walk forward for nearest following street present in today's manifest
           for (let i = entry.index + 1; i < orderedStreets.length; i++) {
             const nextNorm = normalizeStreetAddress(orderedStreets[i]).normalizedStreet || String(orderedStreets[i]).toUpperCase().trim();
             if (!nextNorm) continue;
@@ -486,7 +544,6 @@
           return;
         }
 
-        // Mapped in zone memory, though no neighbor street has an integer stop today
         pkg.slotAnchorSeq = null;
         pkg.slottedNearStop = null;
         pkg.effectiveOrderKey = Number.isFinite(pkg.numericSeq)
@@ -499,7 +556,6 @@
         return;
       }
 
-      // Priority 3: Natural Numeric Fallback (keeping same-street decimal-only siblings grouped together)
       let naturalKey = Number.isFinite(pkg.numericSeq)
         ? pkg.numericSeq
         : (999999 + (pkg.origIndex || 0));
@@ -537,91 +593,453 @@
     return list;
   }
 
+  /* ------------------------------------------------------------------------
+     3. Carrier Pattern Detection & Robust PDF417 / 2D Shipping Payload Parser
+     ------------------------------------------------------------------------ */
+
+  const CARRIER_REGEX = {
+    // OnTrac / LaserShip: D100 + 11 digits, 1LS + 10+ word chars, C + 14 digits, LX + word chars, or L[A-Z]{2}\d{8,}
+    ontracExact: /^(?:D100\d{11}|1LS[A-Z0-9]{10,24}|C\d{14}|LX[A-Z0-9]{6,24}|L[A-Z]{2}\d{8,20})$/i,
+    ontracEmbed: /(?:^|[^A-Z0-9])(D100\d{11}|1LS[A-Z0-9]{10,24}|C\d{14}|LX[A-Z0-9]{6,24}|L[A-Z]{2}\d{8,20})(?=$|[^A-Z0-9])/i,
+    // SpeedX: SPX + 10+ word chars
+    speedxExact: /^SPX[A-Z0-9]{10,26}$/i,
+    speedxEmbed: /(?:^|[^A-Z0-9])(SPX[A-Z0-9]{10,26})(?=$|[^A-Z0-9])/i,
+    // GoBolt: GB + 6+ alphanumeric chars or GOBOLT prefix
+    goboltExact: /^(?:GB[A-Z0-9]{6,24}|GOBOLT[A-Z0-9-]{5,24})$/i,
+    goboltEmbed: /(?:^|[^A-Z0-9])(GB[A-Z0-9]{6,24}|GOBOLT[A-Z0-9-]{5,24})(?=$|[^A-Z0-9])/i
+  };
+
+  function detectCarrierFromTracking(code) {
+    const t = String(code || '').trim().toUpperCase();
+    if (!t) return '';
+    if (CARRIER_REGEX.ontracExact.test(t)) return 'ontrac';
+    if (CARRIER_REGEX.speedxExact.test(t)) return 'speedx';
+    if (CARRIER_REGEX.goboltExact.test(t)) return 'gobolt';
+    return '';
+  }
+
+  function getCarrierDisplayName(carrierCode) {
+    if (carrierCode === 'ontrac') return 'OnTrac / LaserShip';
+    if (carrierCode === 'speedx') return 'SpeedX';
+    if (carrierCode === 'gobolt') return 'GoBolt';
+    return '';
+  }
+
+  function extractCarrierTrackingFromToken(str) {
+    const s = String(str || '').trim();
+    if (!s) return '';
+    // Direct exact match
+    if (CARRIER_REGEX.ontracExact.test(s) || CARRIER_REGEX.speedxExact.test(s) || CARRIER_REGEX.goboltExact.test(s)) {
+      return s.toUpperCase();
+    }
+    // Strip 1-3 char ANSI MH10.8.2 Data Identifier prefix (e.g. "20LD100...", "15ND100...", "1J1LS...")
+    const ansiStripped = s.replace(/^(?:\d{1,2}[A-Z]|[A-Z]{1,2})\s*/i, '');
+    if (CARRIER_REGEX.ontracExact.test(ansiStripped) || CARRIER_REGEX.speedxExact.test(ansiStripped) || CARRIER_REGEX.goboltExact.test(ansiStripped)) {
+      return ansiStripped.toUpperCase();
+    }
+    // Substring match inside delimited / ANSI segment
+    const mOntrac = s.match(/(D100\d{11}|1LS[A-Z0-9]{10,22}|C\d{14}|LX[A-Z0-9]{8,22}|L[A-Z]{2}\d{8,18})/i);
+    if (mOntrac) return mOntrac[1].toUpperCase();
+    const mSpeedx = s.match(/(SPX[A-Z0-9]{10,24})/i);
+    if (mSpeedx) return mSpeedx[1].toUpperCase();
+    const mGobolt = s.match(/\b(GB[A-Z0-9]{6,22}|GOBOLT[A-Z0-9-]{5,22})\b/i);
+    if (mGobolt) return mGobolt[1].toUpperCase();
+    return '';
+  }
+
+  const STREET_LINE_REGEX = /\b(\d{1,6}(?:-[A-Z0-9]+)?\s+(?:[NSEW]\.?\s+)?[A-Za-z0-9.\s'-]{1,42}?\s+(?:ST|STREET|STR|AVE|AVENUE|AV|RD|ROAD|DR|DRIVE|DRV|LN|LANE|CT|COURT|CRT|BLVD|BOULEVARD|WAY|PKWY|PARKWAY|PKY|CIR|CIRCLE|PL|PLACE|TRL|TRAIL|HWY|HIGHWAY|TER|TERRACE|WALK|CV|COVE|RDG|RIDGE|RUN|LOOP|PASS|PATH|SQ|SQUARE|VW|VIEW|XING|CROSSING|PT|POINT|PLZ|PLAZA|ALY|ALLEY)(?:\s+(?:NE|NW|SE|SW|N|S|E|W))?(?:\s+(?:APT|STE|SUITE|UNIT|BLDG|FL|RM|#)\s*[A-Za-z0-9-]+)?)\b/i;
+  const UNIT_EXTRACT_REGEX = /\b(?:APT|APARTMENT|STE|SUITE|UNIT|BLDG|FL|FLOOR|RM|ROOM|#)\s*([A-Za-z0-9-]+)\b/i;
+
   /**
-   * 2D Shipping Barcode Payload Parser (PDF417, DataMatrix, QR)
-   * Extracts { trackingBarcode, streetAddress, clientName, zip, unit }
+   * 2D Shipping Barcode Payload Parser (PDF417, DataMatrix, QR — OnTrac, LaserShip, SpeedX, GoBolt, ANSI MH10.8.2)
+   * Extracts { trackingNumber, trackingBarcode, streetAddress, unit, city, state, zip, recipientName, clientName, carrier, is2DPayload }
    */
   function parseShippingBarcodePayload(rawText) {
-    const raw = String(rawText || '').trim();
-    if (!raw) {
-      return { trackingBarcode: '', streetAddress: '', clientName: '', zip: '', unit: '' };
+    const rawOriginal = String(rawText || '').replace(/\x04+$/g, '').trim();
+    if (!rawOriginal) {
+      return {
+        trackingNumber: '',
+        trackingBarcode: '',
+        streetAddress: '',
+        unit: '',
+        city: '',
+        state: '',
+        zip: '',
+        recipientName: '',
+        clientName: '',
+        carrier: '',
+        is2DPayload: false
+      };
     }
 
-    let trackingBarcode = '';
+    let trackingNumber = '';
     let streetAddress = '';
-    let clientName = '';
-    let zip = '';
     let unit = '';
+    let city = '';
+    let state = '';
+    let zip = '';
+    let recipientName = '';
 
-    if ((raw.startsWith('{') && raw.endsWith('}')) || (raw.startsWith('[') && raw.endsWith(']'))) {
+    const has2DDelimiters = /[\x1c\x1d\x1e|\n\r\t;~]/.test(rawOriginal) ||
+      rawOriginal.startsWith('[)>') ||
+      (rawOriginal.startsWith('{') && rawOriginal.endsWith('}')) ||
+      rawOriginal.length > 34;
+
+    // 1. JSON payload
+    if ((rawOriginal.startsWith('{') && rawOriginal.endsWith('}')) || (rawOriginal.startsWith('[') && rawOriginal.endsWith(']'))) {
       try {
-        const obj = JSON.parse(raw);
+        const obj = JSON.parse(rawOriginal);
         if (obj && typeof obj === 'object') {
-          trackingBarcode = String(obj.barcode || obj.tracking || obj.trackingNo || obj.trackingNumber || obj.id || obj.tba || '').trim();
-          streetAddress = String(obj.address || obj.street || obj.streetAddress || obj.addr || (obj.shipTo && (obj.shipTo.address || obj.shipTo.street)) || '').trim();
-          clientName = String(obj.recipient || obj.name || obj.client || obj.customer || (obj.shipTo && obj.shipTo.name) || '').trim();
-          zip = String(obj.zip || obj.zipCode || obj.postalCode || '').trim();
-          unit = String(obj.unit || obj.apt || obj.suite || '').trim();
+          const shipTo = obj.shipTo || obj.destination || obj.consignee || {};
+          trackingNumber = String(obj.trackingNumber || obj.tracking || obj.trackingNo || obj.barcode || obj.packageId || obj.id || obj.tba || '').trim();
+          streetAddress = String(obj.streetAddress || obj.addressLine1 || obj.address1 || obj.address || obj.street || obj.addr || shipTo.addressLine1 || shipTo.address || shipTo.street || '').trim();
+          unit = String(obj.unit || obj.addressLine2 || obj.apt || obj.suite || shipTo.unit || shipTo.apt || '').trim();
+          city = String(obj.city || shipTo.city || '').trim();
+          state = String(obj.state || obj.province || shipTo.state || '').trim().toUpperCase();
+          zip = String(obj.zip || obj.zipCode || obj.postalCode || shipTo.zip || shipTo.postalCode || '').trim();
+          recipientName = String(obj.recipientName || obj.recipient || obj.clientName || obj.name || obj.client || obj.customer || shipTo.name || '').trim();
         }
       } catch (e) {}
     }
 
-    const trackingMatch = raw.match(/\b(1LS[A-Z0-9]{10,}|D100[A-Z0-9]{9,}|C\d{2}[A-Z0-9]{9,}|L[A-Z]{2}[A-Z0-9]{8,}|SPX[A-Z0-9]{10,}|TBA\d{10,}|1Z[A-Z0-9]{16}|9[2-5]\d{18,24})\b/i);
-    if (!trackingBarcode && trackingMatch) {
-      trackingBarcode = trackingMatch[0].toUpperCase();
+    // 2. URL Query Parameters
+    if (!trackingNumber && !streetAddress && (rawOriginal.includes('http://') || rawOriginal.includes('https://')) && rawOriginal.includes('?')) {
+      try {
+        const qIdx = rawOriginal.indexOf('?');
+        const params = new URLSearchParams(rawOriginal.slice(qIdx));
+        trackingNumber = params.get('tracking') || params.get('trackingNumber') || params.get('barcode') || params.get('id') || '';
+        streetAddress = params.get('address') || params.get('street') || params.get('addr') || '';
+        unit = params.get('unit') || params.get('apt') || '';
+        city = params.get('city') || '';
+        state = (params.get('state') || '').toUpperCase();
+        zip = params.get('zip') || params.get('postal') || '';
+        recipientName = params.get('recipient') || params.get('name') || '';
+      } catch (e) {}
     }
 
-    const tokens = raw.split(/[\x1e\x1d|\n\r\t;]+/).map(t => t.trim()).filter(Boolean);
+    // 3. Split by ANSI MH10.8.2 / GS1 / pipe / tilde / newline delimiters
+    const tokens = rawOriginal
+      .replace(/^\[?\)\>[\x1e~|]?0?\d?[\x1d~|]?/i, '')
+      .split(/[\x1c\x1d\x1e|\n\r\t;~]+/)
+      .map(t => t.trim())
+      .filter(Boolean);
 
-    tokens.forEach(tok => {
-      const kv = tok.match(/^(ADDR|ADDRESS|STREET|ST|NAME|REC|RECIPIENT|CLIENT|TO|ZIP|POSTAL|APT|UNIT|STE|TRACK|TRACKING|BARCODE)\s*[:=]\s*(.+)$/i);
-      if (kv) {
-        const k = kv[1].toUpperCase();
-        const v = kv[2].trim();
-        if (['ADDR', 'ADDRESS', 'STREET', 'ST'].includes(k) && !streetAddress) streetAddress = v;
-        else if (['NAME', 'REC', 'RECIPIENT', 'CLIENT', 'TO'].includes(k) && !clientName) clientName = v;
-        else if (['ZIP', 'POSTAL'].includes(k) && !zip) zip = v;
-        else if (['APT', 'UNIT', 'STE'].includes(k) && !unit) unit = v;
-        else if (['TRACK', 'TRACKING', 'BARCODE'].includes(k) && !trackingBarcode) trackingBarcode = v.toUpperCase();
+    // 3a. Key-Value extraction across tokens (e.g. TRACK:, ADDR:, CITY:, STATE:, ZIP:, NAME:)
+    const consumedIndices = new Set();
+    tokens.forEach((tok, idx) => {
+      const kv = tok.match(/^(TRACK|TRACKING|TRACKING\s*NO|BARCODE|AWB|PKG|ADDR|ADDRESS|STREET|ST|APT|UNIT|STE|SUITE|CITY|STATE|PROVINCE|ZIP|ZIPCODE|POSTAL|NAME|REC|RECIPIENT|CLIENT|CONSIGNEE|TO)\s*[:=]\s*(.+)$/i);
+      if (!kv) return;
+      consumedIndices.add(idx);
+      const k = kv[1].toUpperCase().replace(/\s+/g, '');
+      const v = kv[2].trim();
+      if (['TRACK', 'TRACKING', 'TRACKINGNO', 'BARCODE', 'AWB', 'PKG'].includes(k) && !trackingNumber) trackingNumber = v.toUpperCase();
+      else if (['ADDR', 'ADDRESS', 'STREET', 'ST'].includes(k) && !streetAddress) streetAddress = v;
+      else if (['APT', 'UNIT', 'STE', 'SUITE'].includes(k) && !unit) unit = v;
+      else if (k === 'CITY' && !city) city = v;
+      else if (['STATE', 'PROVINCE'].includes(k) && !state) state = v.toUpperCase();
+      else if (['ZIP', 'ZIPCODE', 'POSTAL'].includes(k) && !zip) zip = v.split('-')[0].slice(0, 5);
+      else if (['NAME', 'REC', 'RECIPIENT', 'CLIENT', 'CONSIGNEE', 'TO'].includes(k) && !recipientName) recipientName = v;
+    });
+
+    // 3b. Extract carrier tracking number from tokens first, then full payload
+    if (!trackingNumber) {
+      for (let i = 0; i < tokens.length; i++) {
+        if (consumedIndices.has(i)) continue;
+        const found = extractCarrierTrackingFromToken(tokens[i]);
+        if (found) {
+          trackingNumber = found;
+          if (tokens[i].toUpperCase() === found || tokens[i].length <= found.length + 3) {
+            consumedIndices.add(i);
+          }
+          break;
+        }
+      }
+    }
+    if (!trackingNumber) {
+      const fallbackCarrier = extractCarrierTrackingFromToken(rawOriginal);
+      if (fallbackCarrier) trackingNumber = fallbackCarrier;
+    }
+
+    // 3c. Extract ANSI MH10.8.2 "96" Postal Code segment, standalone ZIP, and "CITY, ST ZIP" combined segments
+    tokens.forEach((tok, idx) => {
+      if (consumedIndices.has(idx)) return;
+
+      // ANSI DI "96" + 5-or-9 digit US Zip (e.g. "96300240000" or "9630024")
+      const ansiZip = tok.match(/^96(\d{5})(?:\d{4}|\d{0})?$/);
+      if (ansiZip) {
+        if (!zip) zip = ansiZip[1];
+        consumedIndices.add(idx);
+        return;
+      }
+
+      // Combined "SUWANEE, GA 30024" or "SUWANEE GA 30024-1234" or "SUWANEE. GA. 30024"
+      const csz = tok.match(/^([A-Za-z][A-Za-z\s.'-]{1,28}?)[,.\s]+([A-Za-z]{2})[,.\s]+(\d{5})(?:-\d{4})?$/);
+      if (csz && US_STATES.has(csz[2].toUpperCase())) {
+        if (!city) city = csz[1].trim().toUpperCase();
+        if (!state) state = csz[2].toUpperCase();
+        if (!zip) zip = csz[3];
+        consumedIndices.add(idx);
+        return;
+      }
+
+      // Combined "SUWANEE, GA" (when zip was in ANSI 96 token or separate token)
+      const csOnly = tok.match(/^([A-Za-z][A-Za-z\s.'-]{1,28}?),\s*([A-Za-z]{2})$/);
+      if (csOnly && US_STATES.has(csOnly[2].toUpperCase())) {
+        if (!city) city = csOnly[1].trim().toUpperCase();
+        if (!state) state = csOnly[2].toUpperCase();
+        consumedIndices.add(idx);
+        return;
+      }
+
+      // Standalone 5-digit or ZIP+4 token
+      const pureZip = tok.match(/^(\d{5})(?:-\d{4})?$/);
+      if (pureZip && tokens.length > 1) {
+        if (!zip) zip = pureZip[1];
+        consumedIndices.add(idx);
       }
     });
 
-    const streetRegex = /\b\d{1,6}\s+[A-Za-z0-9.\s'-]{2,45}\b(?:ST|STREET|AVE|AVENUE|RD|ROAD|DR|DRIVE|LN|LANE|CT|COURT|BLVD|BOULEVARD|WAY|PKWY|PARKWAY|CIR|CIRCLE|PL|PLACE|TRL|TRAIL|HWY|TER|TERRACE)\b/i;
-    for (const tok of tokens) {
-      if (!streetAddress && streetRegex.test(tok)) {
-        const m = tok.match(streetRegex);
-        if (m) streetAddress = m[0].trim();
-      } else if (!zip && /^\d{5}(?:-\d{4})?$/.test(tok)) {
-        zip = tok.split('-')[0];
-      } else if (
-        !clientName &&
-        tok !== trackingBarcode &&
-        !/^\d+$/.test(tok) &&
-        !/^\[?\)\>/.test(tok) &&
-        !/^(1LS|D100|C\d{2}|SPX|TBA|1Z)/i.test(tok) &&
-        /^[A-Za-z][A-Za-z\s.'-]{2,35}$/.test(tok) &&
-        tok.includes(' ')
-      ) {
-        clientName = tok;
+    // 3d. Adjacent positional [CITY] followed by [2-LETTER US STATE] tokens (ANSI / pipe OnTrac & LaserShip format)
+    for (let i = 0; i < tokens.length; i++) {
+      if (consumedIndices.has(i)) continue;
+      const tUpper = tokens[i].toUpperCase();
+      if (US_STATES.has(tUpper) && tokens[i].length === 2) {
+        if (!state) state = tUpper;
+        consumedIndices.add(i);
+        // Check preceding unconsumed token for City name (if it has no digits and isn't a street line)
+        if (!city && i > 0 && !consumedIndices.has(i - 1)) {
+          const prevTok = tokens[i - 1].replace(/^(?:\d{1,2}[A-Z])\s*/i, '').trim();
+          if (/^[A-Za-z][A-Za-z\s.'-]{1,28}$/.test(prevTok) && !STREET_LINE_REGEX.test(prevTok)) {
+            city = prevTok.toUpperCase();
+            consumedIndices.add(i - 1);
+          }
+        }
+        break;
       }
     }
 
-    if (!trackingBarcode) {
-      trackingBarcode = tokens[0] ? tokens[0].replace(/[^A-Za-z0-9-]/g, '').toUpperCase() : raw.toUpperCase();
+    // 3e. Street Address & Unit extraction across remaining tokens
+    for (let i = 0; i < tokens.length; i++) {
+      if (consumedIndices.has(i)) continue;
+      const cleanedTok = tokens[i].replace(/^(?:11Z|20L|21L|14D)\s*/i, '').trim();
+      if (!streetAddress && STREET_LINE_REGEX.test(cleanedTok)) {
+        const sm = cleanedTok.match(STREET_LINE_REGEX);
+        let addrCandidate = sm ? sm[1].trim() : cleanedTok;
+        const um = addrCandidate.match(UNIT_EXTRACT_REGEX);
+        if (um && !unit) {
+          unit = um[0].trim().toUpperCase();
+          addrCandidate = addrCandidate.replace(UNIT_EXTRACT_REGEX, '').trim();
+        }
+        streetAddress = addrCandidate.toUpperCase();
+        consumedIndices.add(i);
+
+        // If next unconsumed token is a standalone unit like "APT 302" or "STE B"
+        if (!unit && i + 1 < tokens.length && !consumedIndices.has(i + 1)) {
+          if (/^(?:APT|APARTMENT|STE|SUITE|UNIT|BLDG|FL|RM|#)\s*[A-Za-z0-9-]+$/i.test(tokens[i + 1])) {
+            unit = tokens[i + 1].trim().toUpperCase();
+            consumedIndices.add(i + 1);
+          }
+        }
+        // If next unconsumed token looks like City (when city still empty and state/zip known)
+        if (!city && (state || zip) && i + 1 < tokens.length && !consumedIndices.has(i + 1)) {
+          const nextCandidate = tokens[i + 1].trim();
+          if (/^[A-Za-z][A-Za-z\s.'-]{2,26}$/.test(nextCandidate) && !US_STATES.has(nextCandidate.toUpperCase())) {
+            city = nextCandidate.toUpperCase();
+            consumedIndices.add(i + 1);
+          }
+        }
+        break;
+      }
     }
 
+    // If street address had embedded "820 APOLLO DR. SUWANEE. GA. 30024" period-delimited format
+    if (streetAddress && streetAddress.includes('.') && !city) {
+      const pParts = streetAddress.split('.').map(s => s.trim()).filter(Boolean);
+      if (pParts.length >= 3) {
+        streetAddress = pParts[0];
+        if (!city && /^[A-Z\s'-]+$/.test(pParts[1])) city = pParts[1];
+        if (!state && pParts[2] && US_STATES.has(pParts[2])) state = pParts[2];
+        if (!zip && pParts[3] && /^\d{5}/.test(pParts[3])) zip = pParts[3].slice(0, 5);
+      }
+    }
+
+    // 3f. Recipient Name extraction from unconsumed human/business name tokens
+    const NOISE_WORDS = new Set([
+      'ONTRAC', 'LASERSHIP', 'SPEEDX', 'GOBOLT', 'GROUND', 'RESIDENTIAL', 'COMMERCIAL',
+      'STANDARD', 'EXPRESS', 'SIGNATURE', 'REQUIRED', 'DELIVERY', 'SHIP', 'FROM', 'USA', 'US'
+    ]);
+    if (!recipientName && tokens.length > 1) {
+      for (let i = 0; i < tokens.length; i++) {
+        if (consumedIndices.has(i)) continue;
+        const cand = tokens[i].replace(/^(?:14N|15N|N)\s+/i, '').trim();
+        const candUpper = cand.toUpperCase();
+        if (
+          cand.length >= 3 &&
+          cand.length <= 38 &&
+          candUpper !== trackingNumber &&
+          candUpper !== city &&
+          candUpper !== state &&
+          !US_STATES.has(candUpper) &&
+          !NOISE_WORDS.has(candUpper) &&
+          !/^\d+$/.test(cand) &&
+          !/\d{4,}/.test(cand) &&
+          !/^\[?\)\>/.test(cand) &&
+          !/^(?:1LS|D100|C\d{2}|LX|SPX|GB|TBA|1Z)/i.test(cand) &&
+          !/\b(?:LBS?|KG|OZ|WT|DIM|SEQ|STOP|ZONE|RTE|ROUTE)\b/i.test(cand) &&
+          /^[A-Za-z][A-Za-z\s.'&-]{2,37}$/.test(cand) &&
+          cand.includes(' ')
+        ) {
+          recipientName = cand.toUpperCase();
+          consumedIndices.add(i);
+          break;
+        }
+      }
+    }
+
+    // 4. Final fallback for trackingNumber — NEVER return a multi-line or giant 2D blob
+    if (!trackingNumber) {
+      if (!has2DDelimiters) {
+        trackingNumber = rawOriginal.replace(/\s+/g, '').toUpperCase();
+      } else {
+        // Pick best alphanumeric identifier token (8..30 chars) that isn't an ANSI header or pure 5-digit zip
+        const idCandidate = tokens.find(t => {
+          const clean = t.replace(/[^A-Za-z0-9-]/g, '');
+          return clean.length >= 8 && clean.length <= 30 && !/^96\d{5,9}$/.test(clean) && !/^\d{5}$/.test(clean);
+        });
+        trackingNumber = idCandidate
+          ? idCandidate.replace(/[^A-Za-z0-9-]/g, '').toUpperCase()
+          : (tokens[0] || '').replace(/[^A-Za-z0-9-]/g, '').slice(0, 30).toUpperCase();
+      }
+    }
+
+    const detectedCarrier = detectCarrierFromTracking(trackingNumber);
+    const is2DPayload = Boolean(has2DDelimiters || streetAddress || recipientName || city);
+
     return {
-      trackingBarcode: trackingBarcode.toUpperCase().trim(),
+      trackingNumber: trackingNumber.toUpperCase().trim(),
+      trackingBarcode: trackingNumber.toUpperCase().trim(),
       streetAddress: streetAddress.trim(),
-      clientName: clientName.trim(),
+      unit: unit.trim(),
+      city: city.trim(),
+      state: state.trim().toUpperCase(),
       zip: zip.trim(),
-      unit: unit.trim()
+      recipientName: recipientName.trim(),
+      clientName: recipientName.trim(),
+      carrier: detectedCarrier,
+      is2DPayload
+    };
+  }
+
+  /**
+   * Shared Carrier Scan Validator across Generate & Scan tabs.
+   * selectedCarrier: 'auto' | 'ontrac' | 'speedx' | 'gobolt' | 'any'
+   */
+  function normalizeCarrierFilterValue(val) {
+    const v = String(val || '').toLowerCase().trim();
+    if (v === 'ontrac' || v === 'lasership') return 'ontrac';
+    if (v === 'speedx') return 'speedx';
+    if (v === 'gobolt' || v === 'gopro') return 'gobolt';
+    if (v === 'any' || v === 'all' || v === 'off') return 'any';
+    return 'auto';
+  }
+
+  function isValidCarrierScan(rawText, selectedCarrier, options) {
+    const filter = normalizeCarrierFilterValue(selectedCarrier);
+    const parsed = parseShippingBarcodePayload(rawText);
+    const tracking = (parsed.trackingNumber || '').toUpperCase().trim();
+    const opts = options || {};
+
+    if (!tracking) {
+      return {
+        valid: false,
+        carrier: '',
+        carrierLabel: '',
+        trackingNumber: '',
+        parsed,
+        reason: 'Ignored non-carrier code'
+      };
+    }
+
+    const isOntrac = CARRIER_REGEX.ontracExact.test(tracking) ||
+      Boolean(parsed.is2DPayload && parsed.streetAddress && CARRIER_REGEX.ontracEmbed.test(String(rawText || '')));
+    const isSpeedx = CARRIER_REGEX.speedxExact.test(tracking);
+    const isGobolt = CARRIER_REGEX.goboltExact.test(tracking);
+
+    const detected = isOntrac ? 'ontrac' : (isSpeedx ? 'speedx' : (isGobolt ? 'gobolt' : ''));
+
+    if (filter === 'any') {
+      return {
+        valid: true,
+        carrier: detected || 'custom',
+        carrierLabel: getCarrierDisplayName(detected) || 'Custom',
+        trackingNumber: tracking,
+        parsed,
+        reason: ''
+      };
+    }
+
+    if (filter === 'ontrac') {
+      return {
+        valid: isOntrac,
+        carrier: isOntrac ? 'ontrac' : '',
+        carrierLabel: isOntrac ? 'OnTrac / LaserShip' : '',
+        trackingNumber: tracking,
+        parsed,
+        reason: isOntrac ? '' : 'Ignored non-carrier code'
+      };
+    }
+
+    if (filter === 'speedx') {
+      return {
+        valid: isSpeedx,
+        carrier: isSpeedx ? 'speedx' : '',
+        carrierLabel: isSpeedx ? 'SpeedX' : '',
+        trackingNumber: tracking,
+        parsed,
+        reason: isSpeedx ? '' : 'Ignored non-carrier code'
+      };
+    }
+
+    if (filter === 'gobolt') {
+      return {
+        valid: isGobolt,
+        carrier: isGobolt ? 'gobolt' : '',
+        carrierLabel: isGobolt ? 'GoBolt' : '',
+        trackingNumber: tracking,
+        parsed,
+        reason: isGobolt ? '' : 'Ignored non-carrier code'
+      };
+    }
+
+    // filter === 'auto' ("Valid Carriers (Auto)"): OnTrac/LaserShip, SpeedX, GoBolt, or exact match in active manifest
+    const inLoadedManifest = Boolean(
+      opts.allowedBarcodesSet &&
+      typeof opts.allowedBarcodesSet.has === 'function' &&
+      opts.allowedBarcodesSet.has(tracking)
+    );
+    const isAutoValid = Boolean(isOntrac || isSpeedx || isGobolt || inLoadedManifest);
+
+    return {
+      valid: isAutoValid,
+      carrier: detected || (inLoadedManifest ? 'manifest' : ''),
+      carrierLabel: getCarrierDisplayName(detected) || (inLoadedManifest ? 'Manifest' : ''),
+      trackingNumber: tracking,
+      parsed,
+      reason: isAutoValid ? '' : 'Ignored non-carrier code'
     };
   }
 
   return {
     DEFAULT_ZONES,
     SUFFIX_MAP,
+    SCANNER_FORMAT_PROFILES,
+    normalizeScannerFormatMode,
+    getScannerFormats,
+    isDetectedFormatAllowed,
+    normalizeCarrierFilterValue,
+    detectCarrierFromTracking,
+    getCarrierDisplayName,
+    isValidCarrierScan,
     ensureZoneConfig,
     normalizeStreetAddress,
     parseSeqNoParts,

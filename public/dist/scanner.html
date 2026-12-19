@@ -7,19 +7,21 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.12.3/JsBarcode.all.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.20.0/umd/index.min.js"></script>
+<script src="js/streetNormalizer.js"></script>
 <style>
   :root{
-    --bg:#f8f9fa;
+    --bg:#f8fafc;
     --panel:#ffffff;
-    --line:#dee2e6;
-    --text:#212529;
-    --sub:#6c757d;
-    --accent:#0d6efd;
-    --accent-dim:#cfe2ff;
-    --warn:#ffc107;
-    --danger:#dc3545;
-    --success:#198754;
-    --mono: "SF Mono", "Roboto Mono", ui-monospace, Menlo, Consolas, monospace;
+    --line:#e2e8f0;
+    --text:#0f172a;
+    --sub:#64748b;
+    --accent:#f97316;
+    --accent-dim:#ffedd5;
+    --blue:#2563eb;
+    --warn:#f59e0b;
+    --danger:#dc2626;
+    --success:#16a34a;
+    --mono:"IBM Plex Mono","SF Mono","Roboto Mono",ui-monospace,Menlo,Consolas,monospace;
   }
   *{box-sizing:border-box;}
   html,body{margin:0;padding:0;background:var(--bg);color:var(--text);
@@ -27,131 +29,166 @@
     -webkit-tap-highlight-color:transparent;}
   body{min-height:100vh;display:flex;flex-direction:column;}
 
-  .topScannerGrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;width:100%;max-width:800px;margin:12px auto 0;padding:0 16px;align-items:stretch;}
-  
-  #largeDisplayCard{background:#ffffff;border:2px solid var(--accent);border-radius:12px;padding:8px 12px;
-    display:flex;flex-direction:column;justify-content:space-between;box-shadow:0 4px 12px rgba(13,110,253,.08);min-height:96px;}
-  #largeDisplayCard .cardHeader{display:flex;justify-content:space-between;align-items:center;font-size:10px;font-weight:700;color:var(--sub);text-transform:uppercase;letter-spacing:.04em;}
-  #largeDisplayCard .stats{font-family:var(--mono);font-size:11px;color:var(--accent);font-weight:700;}
-  #largeCodeDisplay{font-size:1.35rem;font-weight:800;font-family:var(--mono);color:var(--accent);line-height:1.15;letter-spacing:-.02em;margin:auto 0;text-align:center;word-break:break-all;}
-  #codeDetails{font-size:10.5px;font-weight:600;color:var(--sub);text-align:center;}
+  .modeBar{display:flex;align-items:center;justify-content:space-between;gap:8px;max-width:800px;width:100%;margin:10px auto 0;padding:0 14px;}
+  .modeSeg{background:#f1f5f9;border:1px solid var(--line);border-radius:999px;padding:3px;display:inline-flex;gap:3px;}
+  .modeBtn{border:none;background:transparent;color:#475569;font-size:12px;font-weight:700;padding:6px 12px;border-radius:999px;cursor:pointer;}
+  .modeBtn.active{background:#0f172a;color:#fff;}
 
-  #camWrap{position:relative;background:#000;width:100%;height:96px;overflow:hidden;border-radius:12px;box-shadow:0 4px 12px rgba(0,0,0,.08);border:1px solid var(--line);}
+  .topScannerStack{display:flex;flex-direction:column;gap:8px;width:100%;max-width:800px;margin:8px auto 0;padding:0 14px;}
+
+  #camWrap{position:relative;background:#18181b;width:100%;height:168px;overflow:hidden;border-radius:16px;box-shadow:0 6px 18px rgba(15,23,42,.10);border:1px solid var(--line);}
   video{width:100%;height:100%;object-fit:cover;display:block;}
-  #scanBox{position:absolute;left:6%;right:6%;top:18%;bottom:18%;
-    border:2px solid rgba(13,110,253,.85);border-radius:8px;
-    box-shadow:0 0 0 999px rgba(0,0,0,.35);pointer-events:none;overflow:hidden;}
-  .scanLine{width:100%;height:2px;background:#0d6efd;box-shadow:0 0 8px #0d6efd;position:absolute;top:50%;animation:scannerBeam 1.4s ease-in-out infinite alternate;}
-  @keyframes scannerBeam{0%{transform:translateY(-14px);}100%{transform:translateY(14px);}}
+  #scanBox{position:absolute;left:14%;right:14%;top:16%;bottom:30%;
+    border:2px solid rgba(249,115,22,.88);border-radius:12px;
+    box-shadow:0 0 0 999px rgba(0,0,0,.36);pointer-events:none;overflow:hidden;transition:all .2s ease;}
+  #scanBox.is-2d-wide{left:6%;right:6%;top:20%;bottom:32%;}
+  .scanLine{width:100%;height:2px;background:#f97316;box-shadow:0 0 8px #f97316;position:absolute;top:50%;animation:scannerBeam 1.4s ease-in-out infinite alternate;}
+  @keyframes scannerBeam{0%{transform:translateY(-16px);}100%{transform:translateY(16px);}}
   #scanBox.flash{border-color:var(--success);animation:flash .35s ease;}
-  @keyframes flash{0%{box-shadow:0 0 0 999px rgba(25,135,84,.3);}100%{box-shadow:0 0 0 999px rgba(0,0,0,.35);}}
+  @keyframes flash{0%{box-shadow:0 0 0 999px rgba(22,163,74,.32);}100%{box-shadow:0 0 0 999px rgba(0,0,0,.36);}}
 
-  #camStatus{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
-    text-align:center;padding:8px;color:var(--sub);font-size:12px;background:var(--panel);}
-  #camStatus button{margin-top:6px;border-radius:14px;padding:6px 14px;font-size:12px;font-weight:700;}
+  #vfIgnoredToast{position:absolute;top:10px;left:50%;transform:translate(-50%,-8px);z-index:8;
+    background:rgba(15,23,42,.88);border:1px solid rgba(251,191,36,.45);color:#fde68a;
+    font-size:11px;font-weight:700;padding:4px 12px;border-radius:999px;white-space:nowrap;
+    opacity:0;pointer-events:none;transition:opacity .16s ease,transform .16s ease;}
+  #vfIgnoredToast.show{opacity:1;transform:translate(-50%,0);}
+
+  .vfFilterBar{position:absolute;left:8px;right:8px;bottom:8px;z-index:7;display:flex;align-items:center;justify-content:space-between;gap:6px;}
+  .vfFmtGroup{display:inline-flex;background:rgba(15,23,42,.74);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:2px;gap:2px;}
+  .vfFmtBtn{border:none;background:transparent;color:rgba(255,255,255,.84);font-size:10.5px;font-weight:700;padding:4px 8px;border-radius:999px;cursor:pointer;white-space:nowrap;}
+  .vfFmtBtn.active{background:var(--accent);color:#fff;}
+  .vfCarrierSelect{appearance:none;-webkit-appearance:none;background:rgba(15,23,42,.74) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='white'><path d='M5.5 7.5l4.5 4.5 4.5-4.5'/></svg>") no-repeat right 7px center/12px;
+    backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.18);color:#fff;font-size:10.5px;font-weight:700;padding:4px 22px 4px 9px;border-radius:999px;max-width:155px;cursor:pointer;outline:none;}
+  .vfCarrierSelect option{background:#0f172a;color:#fff;}
+
+  #camStatus{position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    text-align:center;padding:10px 10px 36px;color:#e2e8f0;font-size:12.5px;background:rgba(15,23,42,.82);}
+  #camStatus button{margin-top:7px;border-radius:999px;padding:7px 16px;font-size:12.5px;font-weight:700;}
+
+  #largeDisplayCard{background:#ffffff;border:1.5px solid var(--line);border-radius:14px;padding:8px 12px;
+    display:flex;align-items:center;justify-content:space-between;gap:10px;box-shadow:0 2px 8px rgba(15,23,42,.04);}
+  #largeCodeDisplay{font-size:1.05rem;font-weight:800;font-family:var(--mono);color:var(--text);word-break:break-all;}
+  #codeDetails{font-size:11.5px;font-weight:600;color:var(--sub);margin-top:1px;}
+  .statsBadge{font-family:var(--mono);font-size:11px;color:var(--blue);background:#eff6ff;border:1px solid #bfdbfe;padding:3px 8px;border-radius:999px;font-weight:700;white-space:nowrap;}
 
   #toast{position:fixed;left:50%;top:-100px;transform:translateX(-50%);
-    background:var(--warn);color:#1a1400;font-weight:600;font-size:14px;
-    padding:12px 20px;border-radius:30px;z-index:50;transition:top .3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    background:var(--warn);color:#1a1400;font-weight:700;font-size:13px;
+    padding:10px 18px;border-radius:30px;z-index:50;transition:top .26s ease;
     box-shadow:0 8px 24px rgba(0,0,0,.15);max-width:88vw;text-align:center;}
-  #toast.show{top:20px;}
+  #toast.show{top:14px;}
   #toast.ok{background:var(--success);color:#fff;}
   #toast.err{background:var(--danger);color:#fff;}
 
-  main{flex:1;display:flex;flex-direction:column;padding:12px 16px 90px;gap:12px; max-width: 800px; margin: 0 auto; width:100%;}
+  main{flex:1;display:flex;flex-direction:column;padding:10px 14px 92px;gap:10px;max-width:800px;margin:0 auto;width:100%;}
 
-  .controls{display:flex;gap:10px;flex-wrap:wrap; background:var(--panel); padding:12px 16px; border-radius:14px; box-shadow:0 2px 8px rgba(0,0,0,.04); border:1px solid var(--line);}
-  
-  select, button{appearance:none;border:1px solid var(--line);background:var(--panel);color:var(--text);
-    font-size:14px;font-weight:600;padding:10px 14px;border-radius:10px;cursor:pointer; transition:all .15s ease;}
-  button:active{transform:scale(.96);}
+  select,button{appearance:none;border:1px solid var(--line);background:var(--panel);color:var(--text);
+    font-size:13px;font-weight:700;padding:8px 12px;border-radius:10px;cursor:pointer;transition:all .15s ease;}
+  button:active{transform:scale(.97);}
   button.primary{background:var(--accent);color:#fff;border-color:var(--accent);}
-  button.danger{background:transparent;color:var(--danger);border-color:var(--danger);}
-  button:disabled{opacity:.5;}
+  button.secondary-blue{background:var(--blue);color:#fff;border-color:var(--blue);}
+  button.danger{background:transparent;color:var(--danger);border-color:#fecaca;}
 
-  select { font-weight:500; background:#f1f3f5 url('data:image/svg+xml;utf8,<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M7 10L12 15L17 10" stroke="%23495057" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>') no-repeat right 10px center/18px; padding-right:36px; border-color:transparent;}
-  
-  label.small{font-size:13.5px;color:var(--text);display:flex;align-items:center;gap:8px; font-weight:500; cursor:pointer;}
-  input[type="checkbox"] { accent-color: var(--accent); width:18px; height:18px; cursor:pointer;}
+  #builtStopsWrap{display:none;flex-direction:column;gap:6px;max-height:210px;overflow-y:auto;}
+  .builtStopCard{background:#fff;border:1px solid var(--line);border-radius:11px;padding:8px 10px;display:flex;justify-content:space-between;align-items:center;gap:8px;}
+  .builtStopCard .seq{font-family:var(--mono);font-weight:800;font-size:12px;background:#0f172a;color:#fff;padding:2px 7px;border-radius:6px;}
+  .builtStopCard .addr{font-size:12.5px;font-weight:700;color:var(--text);}
+  .builtStopCard .meta{font-size:11px;color:var(--sub);font-family:var(--mono);}
 
-  #listLabel{display:flex;justify-content:space-between;align-items:baseline;margin-top:8px; padding:0 4px;}
-  #listLabel > span { font-weight:600; color:#000; font-size:15px; }
-  #listLabel span.count{font-family:var(--mono);color:var(--sub);font-size:13px; font-weight:500;}
-  textarea{width:100%;flex:1;min-height:30vh;background:var(--panel);color:var(--text);
-    border:1px solid var(--line);border-radius:14px;padding:16px;font-family:var(--mono);
-    font-size:14px;line-height:1.6;resize:vertical; box-shadow:0 2px 8px rgba(0,0,0,.02); outline:none;}
-  textarea:focus { border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-dim); }
-  textarea::placeholder{color:#adb5bd;}
+  #listLabel{display:flex;justify-content:space-between;align-items:center;padding:0 2px;}
+  #listLabel > span{font-weight:700;color:var(--text);font-size:13.5px;}
+  #listLabel span.count{font-family:var(--mono);color:var(--sub);font-size:12px;}
 
-  .bottomBar{position:fixed;left:0;right:0;bottom:0;padding:12px 16px calc(12px + env(safe-area-inset-bottom));
-    background:rgba(248, 249, 250, 0.92); backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px);
-    display:grid;grid-template-columns:1fr 1fr;gap:12px; border-top:1px solid var(--line); z-index:10;}
-  .bottomBar button{padding:14px 10px;font-size:14.5px; border-radius:12px;}
-  #permHelp{margin-top:16px;text-align:left;background:#fff3cd;border:1px solid #ffe69c;
-    border-radius:12px;padding:14px 16px;font-size:13.5px;color:#664d03;line-height:1.5;}
-  #permHelp b{color:#000;}
+  textarea{width:100%;flex:1;min-height:22vh;background:var(--panel);color:var(--text);
+    border:1px solid var(--line);border-radius:14px;padding:12px;font-family:var(--mono);
+    font-size:12.5px;line-height:1.55;resize:vertical;outline:none;}
+  textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-dim);}
+
+  .bottomBar{position:fixed;left:0;right:0;bottom:0;padding:10px 14px calc(10px + env(safe-area-inset-bottom));
+    background:rgba(248,250,252,.94);backdrop-filter:blur(10px);
+    display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);z-index:10;}
+  .bottomBar button{flex:1;min-width:110px;padding:11px 8px;font-size:13px;border-radius:11px;white-space:nowrap;}
 </style>
 </head>
 <body>
 
-<div class="topScannerGrid">
-  <!-- LEFT: Large Display Card -->
-  <div id="largeDisplayCard">
-    <div class="cardHeader">
-      <span>Last Scanned</span>
-      <span class="stats"><span id="uniqueCount">0</span> uniq · <span id="totalCount">0</span> tot</span>
-    </div>
-    <div id="largeCodeDisplay">READY</div>
-    <div id="codeDetails">Point camera at barcode</div>
+<div class="modeBar">
+  <div class="modeSeg" role="tablist">
+    <button type="button" class="modeBtn active" id="modeQuickBtn">Quick Scan</button>
+    <button type="button" class="modeBtn" id="modeBuildBtn">Build Manifest (2D)</button>
   </div>
+  <div style="display:flex;align-items:center;gap:8px;">
+    <label style="font-size:12px;font-weight:600;color:var(--sub);display:flex;align-items:center;gap:4px;cursor:pointer;">
+      <input type="checkbox" id="dupToggle"> Dups
+    </label>
+    <button id="toggleBtn" style="display:none;padding:5px 10px;font-size:12px;">Pause</button>
+  </div>
+</div>
 
-  <!-- RIGHT: Compact Rectangular Viewfinder (96px) -->
+<div class="topScannerStack">
   <div id="camWrap">
     <video id="video" playsinline muted></video>
-    <div id="scanBox">
+    <div id="scanBox" class="is-2d-wide">
       <div class="scanLine"></div>
     </div>
+    <div id="vfIgnoredToast">Ignored non-carrier code</div>
+
     <div id="camStatus">
-      <div id="camStatusText">Camera standby</div>
+      <div id="camStatusText">Camera standby · 2D PDF417 &amp; Carrier Guard ready</div>
       <button id="startBtn" class="primary">Start Camera</button>
       <div id="permHelp" style="display:none;"></div>
     </div>
+
+    <!-- Shared Viewfinder Format Mode + Carrier Filter Overlay Pills -->
+    <div class="vfFilterBar">
+      <div class="vfFmtGroup">
+        <button type="button" class="vfFmtBtn active" data-fmt="2d">2D Only</button>
+        <button type="button" class="vfFmtBtn" data-fmt="1d">1D Only</button>
+        <button type="button" class="vfFmtBtn" data-fmt="all">All</button>
+      </div>
+      <select id="carrierFilter" class="vfCarrierSelect" aria-label="Carrier filter">
+        <option value="auto">Valid Carriers (Auto)</option>
+        <option value="ontrac">OnTrac / LaserShip</option>
+        <option value="speedx">SpeedX</option>
+        <option value="gobolt">GoBolt</option>
+        <option value="any">Any (Off)</option>
+      </select>
+    </div>
+  </div>
+
+  <div id="largeDisplayCard">
+    <div style="min-width:0;flex:1;">
+      <div id="largeCodeDisplay">READY</div>
+      <div id="codeDetails">2D Only · Point camera at shipping label PDF417 or QR</div>
+    </div>
+    <span class="statsBadge"><span id="uniqueCount">0</span> stops</span>
   </div>
 </div>
 
 <div id="toast"></div>
 
 <main>
-  <div class="controls" style="align-items: center; width: 100%; justify-content: space-between;">
-    <div style="display:flex; gap:10px; align-items:center; flex:1;">
-      <select id="carrierFilter">
-        <option value="general">All Supported Carriers</option>
-        <option value="ontrac">OnTrac / LaserShip</option>
-        <option value="speedx">SpeedX</option>
-        <option value="gopro">GoPro</option>
-        <option value="any">Allow Abnormal (Any)</option>
-      </select>
-      <button id="toggleBtn" style="display:none; padding:8px 12px; font-size: 13px;">Pause</button>
-    </div>
-    <label class="small" style="margin: 0;"><input type="checkbox" id="dupToggle"> Allow duplicates</label>
-  </div>
+  <div id="builtStopsWrap"></div>
 
   <div id="listLabel">
-    <span>Scanned codes <span style="color:var(--sub);font-weight:400;">— paste or edit, then export</span></span>
+    <span id="listTitleText">Captured Items</span>
     <span class="count"><span id="listCount">0</span> lines</span>
   </div>
-  <textarea id="output" placeholder="Scanned barcodes will appear here, one per line. You can also paste a list of codes here directly, then tap Export as PDF to generate barcode images." spellcheck="false"></textarea>
+  <textarea id="output" placeholder="Captured items appear here (tracking | streetAddress | recipientName)..." spellcheck="false"></textarea>
 </main>
 
-<div class="bottomBar" style="grid-template-columns: 1fr 1fr;">
-  <button id="copyBtn" class="primary">Copy All</button>
-  <button id="sendBulkBtn" class="primary" style="background:#198754;border-color:#198754;">Send to Bulk Task</button>
-  <button id="pdfBtn">Export as PDF</button>
-  <button id="clearBtn" class="danger">Clear</button>
+<div class="bottomBar">
+  <button id="sendBulkBtn" class="primary">Send to Bulk Task</button>
+  <button id="activateManifestBtn" class="secondary-blue" style="display:none;">Load Live Manifest</button>
+  <button id="copyBtn">Copy</button>
+  <button id="pdfBtn">PDF</button>
+  <button id="clearBtn" class="danger" style="flex:0 0 auto;min-width:68px;">Clear</button>
 </div>
 
 <script>
 (function(){
+  const FMT_KEY = 'aced_scanner_format_mode_v1';
+  const CARRIER_KEY = 'aced_scanner_carrier_filter_v1';
+
   const video = document.getElementById('video');
   const scanBox = document.getElementById('scanBox');
   const camStatus = document.getElementById('camStatus');
@@ -160,29 +197,55 @@
   const startBtn = document.getElementById('startBtn');
   const toggleBtn = document.getElementById('toggleBtn');
   const carrierFilter = document.getElementById('carrierFilter');
+  const vfIgnoredToast = document.getElementById('vfIgnoredToast');
   const output = document.getElementById('output');
   const toast = document.getElementById('toast');
   const uniqueCountEl = document.getElementById('uniqueCount');
-  const totalCountEl = document.getElementById('totalCount');
   const listCountEl = document.getElementById('listCount');
   const dupToggle = document.getElementById('dupToggle');
   const copyBtn = document.getElementById('copyBtn');
   const sendBulkBtn = document.getElementById('sendBulkBtn');
+  const activateManifestBtn = document.getElementById('activateManifestBtn');
   const clearBtn = document.getElementById('clearBtn');
+  const builtStopsWrap = document.getElementById('builtStopsWrap');
+  const modeQuickBtn = document.getElementById('modeQuickBtn');
+  const modeBuildBtn = document.getElementById('modeBuildBtn');
+
+  let formatMode = localStorage.getItem(FMT_KEY) || '2d';
+  let selectedCarrier = localStorage.getItem(CARRIER_KEY) || 'auto';
+  let buildManifestMode = false;
 
   let stream = null;
   let detector = null;
   let zxingReader = null;
   let scanning = false;
   let paused = false;
-  let seen = new Set();       // unique codes seen
-  let lines = [];             // ordered list as written to textarea
-  let totalScans = 0;
+  let seen = new Set();
+  let capturedRecords = []; // [{ trackingNumber, streetAddress, unit, city, state, zip, recipientName, rawSeqLabel, localScanned: true }]
   let lastCode = null;
   let lastCodeTime = 0;
-  const REPEAT_IGNORE_MS = 1800; // ignore identical re-reads within this window
+  let lastIgnoredRaw = '';
+  let lastIgnoredAt = 0;
+  const REPEAT_IGNORE_MS = 1800;
 
-  const FORMATS = ['code_128','code_39','code_93','codabar','ean_13','ean_8','upc_a','upc_e','itf','qr_code','data_matrix','pdf417','aztec'];
+  function playBeep(){
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = playBeep._ctx || (playBeep._ctx = new Ctx());
+      if (ctx.state === 'suspended') ctx.resume();
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = 1040;
+      g.gain.setValueAtTime(0.12, ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.09);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.09);
+    } catch (e) {}
+  }
 
   function showToast(msg, kind){
     toast.textContent = msg;
@@ -192,86 +255,213 @@
     showToast._t = setTimeout(()=> toast.classList.remove('show'), 1600);
   }
 
-  function updateCounts(){
-    uniqueCountEl.textContent = seen.size;
-    totalCountEl.textContent = totalScans;
-    listCountEl.textContent = lines.length;
+  function flashIgnoredViewfinderToast(msg){
+    vfIgnoredToast.textContent = msg || 'Ignored non-carrier code';
+    vfIgnoredToast.classList.add('show');
+    clearTimeout(flashIgnoredViewfinderToast._t);
+    flashIgnoredViewfinderToast._t = setTimeout(()=> vfIgnoredToast.classList.remove('show'), 1500);
   }
 
-  function flashBox(){
+  function syncFilterUI(){
+    document.querySelectorAll('.vfFmtBtn').forEach(btn => {
+      btn.classList.toggle('active', btn.getAttribute('data-fmt') === formatMode);
+    });
+    carrierFilter.value = selectedCarrier;
+    scanBox.classList.toggle('is-2d-wide', formatMode === '2d');
+  }
+
+  async function createLockedDetector(mode){
+    if (!('BarcodeDetector' in window)) return null;
+    const prof = window.StreetNormalizer.getScannerFormats(mode);
+    let fmts = prof.barcodeDetector.slice();
+    if (typeof BarcodeDetector.getSupportedFormats === 'function') {
+      try {
+        const sup = await BarcodeDetector.getSupportedFormats();
+        if (Array.isArray(sup) && sup.length) {
+          const sSet = new Set(sup.map(x => String(x).toLowerCase()));
+          fmts = fmts.filter(f => sSet.has(f));
+        }
+      } catch (e) {}
+    }
+    if (!fmts.length) return null;
+    try { return new BarcodeDetector({ formats: fmts }); }
+    catch (e) {
+      const safe = fmts.filter(f => f !== 'maxicode');
+      try { return safe.length ? new BarcodeDetector({ formats: safe }) : null; } catch (e2) { return null; }
+    }
+  }
+
+  function createLockedZxing(mode){
+    if (typeof ZXing === 'undefined' || !ZXing.BrowserMultiFormatReader) return null;
+    const prof = window.StreetNormalizer.getScannerFormats(mode);
+    try {
+      const enums = prof.zxing.map(n => ZXing.BarcodeFormat[n]).filter(v => v !== undefined);
+      if (enums.length && ZXing.DecodeHintType) {
+        const hints = new Map();
+        hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, enums);
+        return new ZXing.BrowserMultiFormatReader(hints);
+      }
+      return new ZXing.BrowserMultiFormatReader();
+    } catch (e) { return null; }
+  }
+
+  async function setFormatMode(newMode){
+    formatMode = window.StreetNormalizer.normalizeScannerFormatMode(newMode);
+    try { localStorage.setItem(FMT_KEY, formatMode); } catch (e) {}
+    syncFilterUI();
+    if (scanning) {
+      if (detector) {
+        detector = await createLockedDetector(formatMode);
+      } else if (zxingReader) {
+        try { zxingReader.reset(); } catch (e) {}
+        zxingReader = createLockedZxing(formatMode);
+        if (zxingReader) attachZxingLoop();
+      }
+    }
+  }
+
+  function setCarrierMode(newCarrier){
+    selectedCarrier = window.StreetNormalizer.normalizeCarrierFilterValue(newCarrier);
+    try { localStorage.setItem(CARRIER_KEY, selectedCarrier); } catch (e) {}
+    syncFilterUI();
+  }
+
+  window.syncFromParentScannerPrefs = function(fmt, car){
+    if (fmt && fmt !== formatMode) setFormatMode(fmt);
+    if (car && car !== selectedCarrier) setCarrierMode(car);
+  };
+
+  document.querySelectorAll('.vfFmtBtn').forEach(btn => {
+    btn.addEventListener('click', () => setFormatMode(btn.getAttribute('data-fmt')));
+  });
+  carrierFilter.addEventListener('change', () => setCarrierMode(carrierFilter.value));
+
+  modeQuickBtn.addEventListener('click', () => {
+    buildManifestMode = false;
+    modeQuickBtn.classList.add('active');
+    modeBuildBtn.classList.remove('active');
+    builtStopsWrap.style.display = 'none';
+    activateManifestBtn.style.display = 'none';
+  });
+
+  modeBuildBtn.addEventListener('click', () => {
+    buildManifestMode = true;
+    modeBuildBtn.classList.add('active');
+    modeQuickBtn.classList.remove('active');
+    // Requirement 3: Build Manifest automatically sets 2D Only + Valid Carriers (Auto)
+    setFormatMode('2d');
+    setCarrierMode('auto');
+    dupToggle.checked = false;
+    builtStopsWrap.style.display = 'flex';
+    activateManifestBtn.style.display = 'inline-block';
+    renderBuiltStops();
+    showToast('Build Manifest active: 2D Only + Valid Carriers', 'ok');
+  });
+
+  function formatRecordLine(rec){
+    const parts = [rec.trackingNumber];
+    if (rec.rawSeqLabel) parts.push('Seq #' + rec.rawSeqLabel);
+    const csz = [rec.city, rec.state, rec.zip].filter(Boolean).join(' ');
+    const addr = [rec.streetAddress, csz].filter(Boolean).join(', ');
+    if (addr) parts.push(addr);
+    if (rec.recipientName) parts.push(rec.recipientName);
+    return parts.join(' | ');
+  }
+
+  function renderBuiltStops(){
+    uniqueCountEl.textContent = seen.size;
+    listCountEl.textContent = capturedRecords.length;
+    if (!buildManifestMode) return;
+    if (!capturedRecords.length) {
+      builtStopsWrap.innerHTML = '<div style="text-align:center;padding:12px;color:#64748b;font-size:12px;background:#fff;border-radius:10px;border:1px dashed #cbd5e1;">Scan 2D PDF417 / QR shipping labels to auto-build stops with Street Address &amp; Recipient.</div>';
+      return;
+    }
+    builtStopsWrap.innerHTML = capturedRecords.slice().reverse().map(r => {
+      const csz = [r.city, r.state, r.zip].filter(Boolean).join(' ');
+      return '<div class="builtStopCard">' +
+        '<div style="min-width:0;flex:1;">' +
+          '<div class="addr">' + (r.streetAddress || 'Address not encoded in barcode') + (csz ? ' <span style="font-weight:500;color:#64748b;">· ' + csz + '</span>' : '') + '</div>' +
+          '<div class="meta">' + r.trackingNumber + (r.recipientName ? ' · ' + r.recipientName : '') + '</div>' +
+        '</div>' +
+        '<span class="seq">#' + r.rawSeqLabel + '</span>' +
+      '</div>';
+    }).join('');
+  }
+
+  function handleCode(rawVal, detectedFormat){
+    if (!rawVal) return;
+    if (!window.StreetNormalizer.isDetectedFormatAllowed(detectedFormat, formatMode)) {
+      return; // Strictly block 1D codes in 2D Only mode
+    }
+
+    const check = window.StreetNormalizer.isValidCarrierScan(rawVal, selectedCarrier);
+    if (!check.valid) {
+      const nowIgn = Date.now();
+      if (rawVal !== lastIgnoredRaw || (nowIgn - lastIgnoredAt) > 1200) {
+        lastIgnoredRaw = rawVal;
+        lastIgnoredAt = nowIgn;
+        flashIgnoredViewfinderToast('Ignored non-carrier code');
+      }
+      return; // No beep, do not add!
+    }
+
+    const parsed = check.parsed;
+    const tracking = check.trackingNumber;
+    const now = Date.now();
+    if (tracking === lastCode && (now - lastCodeTime) < REPEAT_IGNORE_MS) {
+      return;
+    }
+    lastCode = tracking;
+    lastCodeTime = now;
+
+    const isDup = seen.has(tracking);
+    if (isDup && (buildManifestMode || !dupToggle.checked)) {
+      showToast('Already scanned: ' + tracking, 'err');
+      return;
+    }
+
+    playBeep();
+    if (navigator.vibrate) { try { navigator.vibrate([45]); } catch (e) {} }
     scanBox.classList.remove('flash');
     void scanBox.offsetWidth;
     scanBox.classList.add('flash');
+
+    seen.add(tracking);
+    const rec = {
+      trackingNumber: tracking,
+      barcode: tracking,
+      streetAddress: [parsed.streetAddress, parsed.unit].filter(Boolean).join(' '),
+      addressLine1: [parsed.streetAddress, parsed.unit].filter(Boolean).join(' '),
+      unit: parsed.unit || '',
+      city: parsed.city || '',
+      state: parsed.state || '',
+      zip: parsed.zip || '',
+      recipientName: parsed.recipientName || '',
+      carrierLabel: check.carrierLabel || '',
+      localScanned: true,
+      rawSeqLabel: String(capturedRecords.length + 1)
+    };
+    capturedRecords.push(rec);
+
+    output.value = capturedRecords.map(formatRecordLine).join('\n');
+    output.scrollTop = output.scrollHeight;
+
+    document.getElementById('largeCodeDisplay').textContent = tracking;
+    document.getElementById('codeDetails').textContent =
+      [rec.streetAddress, rec.recipientName, check.carrierLabel].filter(Boolean).join(' · ') || 'Captured';
+
+    renderBuiltStops();
   }
 
-  function handleCode(value){
-    // QR codes often contain multiple pipe-delimited fields. We only want the first field.
-    if (value.includes('|')) {
-      value = value.split('|')[0];
-    }
-    
-    // Complex 2D barcodes (like PDF417) often contain embedded tracking numbers in a long string (e.g., ANSI MH10.8.2)
-    if (value.length > 25 || value.includes('[)>')) {
-      // Look for known 15-character OnTrac/LaserShip tracking numbers, or SpeedX
-      const extractMatch = value.match(/(1LS[A-Za-z0-9]{12}|D100[A-Za-z0-9]{11}|C12[A-Za-z0-9]{12}|SPX[A-Za-z0-9]+)/i);
-      if (extractMatch) {
-        value = extractMatch[0];
+  function attachZxingLoop(){
+    if (!zxingReader) return;
+    zxingReader.decodeFromVideoElement(video, (result) => {
+      if (!scanning || paused) return;
+      if (result && result.getText()) {
+        const rf = result.getBarcodeFormat ? result.getBarcodeFormat() : '';
+        handleCode(result.getText(), rf);
       }
-    }
-
-    // Apply carrier filtering rules
-    const filter = carrierFilter.value;
-    let isValid = false;
-    let valUpper = value.toUpperCase();
-
-    const isOnTrac = (valUpper.startsWith('1LS') || valUpper.startsWith('D100') || valUpper.startsWith('C12')) && value.length >= 10;
-    const isSpeedX = valUpper.startsWith('SPX') && value.length >= 9;
-    const isGoPro = (valUpper.startsWith('D') || valUpper.startsWith('GF')) && value.length >= 9;
-
-    if (filter === 'any') {
-      isValid = true;
-    } else if (filter === 'ontrac') {
-      isValid = isOnTrac;
-    } else if (filter === 'speedx') {
-      isValid = isSpeedX;
-    } else if (filter === 'gopro') {
-      isValid = isGoPro;
-    } else if (filter === 'general') {
-      // General catches anything >= 9 characters, filtering out random tiny barcodes
-      isValid = value.length >= 9;
-    }
-
-    if (!isValid) return; // ignore codes that don't match the current filter
-    
-    totalScans++;
-    const now = Date.now();
-    if (value === lastCode && (now - lastCodeTime) < REPEAT_IGNORE_MS){
-      updateCounts();
-      return; // same code still under the camera, don't spam
-    }
-    lastCode = value;
-    lastCodeTime = now;
-    flashBox();
-
-    const isDup = seen.has(value);
-    if (isDup && !dupToggle.checked){
-      showToast('Already scanned: ' + value, 'err');
-      updateCounts();
-      return;
-    }
-    if (isDup){
-      showToast('Duplicate added: ' + value, '');
-    }
-    seen.add(value);
-    lines.push(value);
-    output.value = lines.join('\n');
-    output.scrollTop = output.scrollHeight;
-    updateCounts();
-
-    const largeDisplay = document.getElementById('largeCodeDisplay');
-    const detailsDisplay = document.getElementById('codeDetails');
-    if (largeDisplay) largeDisplay.textContent = value;
-    if (detailsDisplay) detailsDisplay.textContent = (new Date()).toLocaleTimeString() + ' · ' + value.length + ' chars';
+    });
   }
 
   async function startCamera(){
@@ -280,12 +470,7 @@
     startBtn.style.display = 'none';
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
-      camStatusText.textContent = 'This browser does not support camera access here.';
-      startBtn.style.display = 'inline-block';
-      return false;
-    }
-    if (location.protocol !== 'https:' && location.hostname !== 'localhost'){
-      camStatusText.textContent = 'Camera requires a secure (https) page. This page is not loaded over https.';
+      camStatusText.textContent = 'Camera access not supported on this browser.';
       startBtn.style.display = 'inline-block';
       return false;
     }
@@ -300,43 +485,16 @@
     }catch(err){
       startBtn.style.display = 'inline-block';
       startBtn.textContent = 'Try Again';
-      if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError'){
-        camStatusText.textContent = 'Camera permission is blocked for this page.';
-        permHelp.style.display = 'block';
-        permHelp.innerHTML =
-          '<b>No prompt appeared because this site was already blocked.</b><br>' +
-          'On Chrome (Android): tap the <b>Tune/lock icon</b> to the left of the address bar → <b>Permissions</b> → <b>Camera</b> → set to <b>Allow</b>, then reload this page.<br><br>' +
-          'Or: Chrome menu (⋮) → <b>Settings</b> → <b>Site settings</b> → <b>Camera</b> → find this site → <b>Allow</b>.<br><br>' +
-          'If this page is embedded inside another app/frame, open it directly in your browser (not inside another app) and try again.';
-      } else if (err.name === 'NotFoundError'){
-        camStatusText.textContent = 'No camera was found on this device.';
-      } else if (err.name === 'NotReadableError'){
-        camStatusText.textContent = 'The camera is already in use by another app. Close other camera apps and try again.';
-      } else {
-        camStatusText.textContent = 'Camera access failed: ' + (err.message || err.name);
-      }
+      camStatusText.textContent = 'Camera access failed: ' + (err.message || err.name);
       return false;
     }
 
-    if (!('BarcodeDetector' in window)){
-      if (typeof ZXing !== 'undefined') {
-        try {
-          zxingReader = new ZXing.BrowserMultiFormatReader();
-        } catch(e) {
-          console.warn('ZXing init error:', e);
-        }
-      }
-      if (!zxingReader) {
-        camStatusText.textContent = 'This browser has no barcode detector available.';
-        startBtn.style.display = 'none';
-        return false;
-      }
-    } else {
-      try{
-        detector = new BarcodeDetector({ formats: FORMATS });
-      }catch(e){
-        detector = new BarcodeDetector();
-      }
+    detector = await createLockedDetector(formatMode);
+    zxingReader = !detector ? createLockedZxing(formatMode) : null;
+
+    if (!detector && !zxingReader) {
+      camStatusText.textContent = 'No 2D/1D barcode decoder available in this browser.';
+      return false;
     }
 
     camStatus.style.display = 'none';
@@ -344,15 +502,10 @@
     scanning = true;
     paused = false;
 
-    if (zxingReader) {
-      zxingReader.decodeFromVideoElement(video, (result, err) => {
-        if (!scanning || paused) return;
-        if (result && result.getText()) {
-          handleCode(result.getText());
-        }
-      });
-    } else {
+    if (detector) {
       loop();
+    } else {
+      attachZxingLoop();
     }
     return true;
   }
@@ -364,127 +517,99 @@
         const codes = await detector.detect(video);
         if (codes && codes.length){
           for (const c of codes){
-            if (c.rawValue) handleCode(c.rawValue);
+            if (c.rawValue) handleCode(c.rawValue, c.format || '');
           }
         }
-      }catch(e){ /* transient detection errors are fine, keep looping */ }
+      }catch(e){}
     }
     requestAnimationFrame(loop);
   }
 
   startBtn.addEventListener('click', startCamera);
-
   toggleBtn.addEventListener('click', ()=>{
     paused = !paused;
     toggleBtn.textContent = paused ? 'Resume' : 'Pause';
   });
 
+  function getExportItems(){
+    if (capturedRecords.length) return capturedRecords;
+    return output.value.split('\n').map(s => s.trim()).filter(Boolean);
+  }
+
   copyBtn.addEventListener('click', async ()=>{
-    if (!lines.length){ showToast('Nothing to copy yet', 'err'); return; }
+    const raw = output.value.trim();
+    if (!raw){ showToast('Nothing to copy yet', 'err'); return; }
     try{
-      await navigator.clipboard.writeText(lines.join('\n'));
-      showToast('Copied ' + lines.length + ' line(s)', 'ok');
+      await navigator.clipboard.writeText(raw);
+      showToast('Copied to clipboard', 'ok');
     }catch(e){
-      output.focus();
-      output.select();
-      showToast('Copy failed — text is selected, use your keyboard copy', 'err');
+      output.focus(); output.select();
     }
   });
 
   sendBulkBtn.addEventListener('click', ()=>{
-    if (!lines.length){ showToast('No barcodes to send to Bulk Task', 'err'); return; }
-    
-    // Call parent window function if it exists
+    const items = getExportItems();
+    if (!items.length){ showToast('No items to send to Bulk Task', 'err'); return; }
     if (window.parent && typeof window.parent.sendScannerToBulkTask === 'function') {
-      window.parent.sendScannerToBulkTask(lines);
-      showToast('Sent ' + lines.length + ' barcodes to Bulk Task', 'ok');
+      window.parent.sendScannerToBulkTask(items);
+      showToast('Sent ' + items.length + ' stop(s) to Bulk Task', 'ok');
     } else {
-      showToast('Cannot communicate with main app', 'err');
+      showToast('Cannot communicate with parent app', 'err');
     }
   });
 
-  const pdfBtn = document.getElementById('pdfBtn');
-  pdfBtn.addEventListener('click', ()=>{
-    // Reflect any manual edits in the textarea before exporting
-    const codes = output.value.split('\n').map(s=>s.trim()).filter(l => l.length);
-    if (!codes.length){ showToast('Nothing to export yet', 'err'); return; }
-    if (typeof JsBarcode === 'undefined' || typeof window.jspdf === 'undefined'){
-      showToast('PDF libraries failed to load — check your connection', 'err');
-      return;
+  activateManifestBtn.addEventListener('click', ()=>{
+    if (!capturedRecords.length){ showToast('Scan at least 1 package first', 'err'); return; }
+    if (window.parent && typeof window.parent.importBuiltManifestFromScanner === 'function') {
+      window.parent.importBuiltManifestFromScanner(capturedRecords);
     }
+  });
 
-    pdfBtn.disabled = true;
-    pdfBtn.textContent = 'Building…';
-
-    setTimeout(()=>{
-      try{
-        const { jsPDF } = window.jspdf;
-        const doc = new jsPDF({ unit:'pt', format:'a4' });
-        const pageW = doc.internal.pageSize.getWidth();
-        const pageH = doc.internal.pageSize.getHeight();
-        const margin = 40;
-        const usableW = pageW - margin*2;
-        const blockH = 90;
-        let y = margin;
-        let rendered = 0, failed = 0;
-
-        codes.forEach((code)=>{
-          if (y + blockH > pageH - margin){ doc.addPage(); y = margin; }
-          const canvas = document.createElement('canvas');
-          try{
-            JsBarcode(canvas, code, {
-              format: 'CODE128', displayValue: true, height: 55,
-              margin: 8, fontSize: 14, textMargin: 4
-            });
-            const targetH = 70;
-            const targetW = canvas.width * (targetH / canvas.height);
-            const drawW = Math.min(targetW, usableW);
-            const drawH = canvas.height * (drawW / canvas.width);
-            doc.addImage(canvas.toDataURL('image/png'), 'PNG', margin, y, drawW, drawH);
-            y += drawH + 22;
-            rendered++;
-          }catch(e){
-            doc.setFontSize(10);
-            doc.setTextColor(200,50,50);
-            doc.text('Could not render as CODE128: ' + code, margin, y + 14);
-            doc.setTextColor(0,0,0);
-            y += 26;
-            failed++;
-          }
-        });
-
-        const stamp = new Date().toISOString().replace(/[:.]/g,'-').slice(0,19);
-        doc.save('barcodes-' + stamp + '.pdf');
-        showToast(failed ? (rendered + ' rendered, ' + failed + ' failed') : ('PDF saved: ' + rendered + ' barcode(s)'), failed ? 'err' : 'ok');
-      }catch(e){
-        showToast('PDF generation failed: ' + e.message, 'err');
-      }finally{
-        pdfBtn.disabled = false;
-        pdfBtn.textContent = 'Export as PDF';
+  document.getElementById('pdfBtn').addEventListener('click', ()=>{
+    const rawLines = output.value.split('\n').map(s=>s.trim()).filter(Boolean);
+    if (!rawLines.length){ showToast('Nothing to export yet', 'err'); return; }
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ unit:'pt', format:'a4' });
+    const margin = 40, usableW = doc.internal.pageSize.getWidth() - 80, pageH = doc.internal.pageSize.getHeight();
+    let y = margin;
+    rawLines.forEach(line => {
+      const code = line.split('|')[0].split(',')[0].trim();
+      const meta = line.includes('|') ? line.split('|').slice(1).join(' · ').trim() : '';
+      if (y + 105 > pageH - margin) { doc.addPage(); y = margin; }
+      if (meta) {
+        doc.setFontSize(9.5);
+        doc.text(meta.slice(0, 85), margin, y + 10);
+        y += 14;
       }
-    }, 30);
+      const canvas = document.createElement('canvas');
+      try {
+        JsBarcode(canvas, code, { format:'CODE128', displayValue:true, height:52, margin:6, fontSize:13 });
+        const drawW = Math.min(canvas.width * (66 / canvas.height), usableW);
+        const drawH = canvas.height * (drawW / canvas.width);
+        doc.addImage(canvas.toDataURL('image/png'), 'PNG', margin, y, drawW, drawH);
+        y += drawH + 18;
+      } catch (e) {}
+    });
+    doc.save('barcodes-' + new Date().toISOString().slice(0,10) + '.pdf');
   });
 
   clearBtn.addEventListener('click', ()=>{
-    if (!lines.length) return;
-    if (!confirm('Clear all ' + lines.length + ' scanned code(s)?')) return;
+    if (!capturedRecords.length && !output.value.trim()) return;
+    if (!confirm('Clear all captured stops?')) return;
     seen.clear();
-    lines = [];
-    totalScans = 0;
+    capturedRecords = [];
     lastCode = null;
     output.value = '';
-    updateCounts();
-    showToast('Cleared', '');
+    renderBuiltStops();
   });
 
   output.addEventListener('input', ()=>{
-    // allow manual edits; keep dedupe set in sync with manual edits
-    lines = output.value.split('\n').filter(l => l.length);
-    seen = new Set(lines);
-    updateCounts();
+    const lines = output.value.split('\n').map(l => l.trim()).filter(Boolean);
+    listCountEl.textContent = lines.length;
   });
 
-  updateCounts();
+  syncFilterUI();
+  renderBuiltStops();
 })();
 </script>
 </body>
