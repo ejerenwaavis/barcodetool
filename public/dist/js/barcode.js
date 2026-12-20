@@ -124,6 +124,13 @@ function switchToTab(tabId) {
     mainEl.scrollTop = 0;
   }
 
+  if (cleanId !== 'bulk-task' && typeof pauseBulkAutoScroll === 'function') {
+    pauseBulkAutoScroll(true);
+  }
+  if (typeof closeBulkExportMenu === 'function') {
+    closeBulkExportMenu();
+  }
+
   // 4. Unified Async Camera Lifecycle Handoff (release previous tracks completely before auto-starting target camera)
   if (typeof handoffCameraToActiveTab === 'function') {
     handoffCameraToActiveTab(cleanId);
@@ -298,14 +305,19 @@ function parseBulkTaskStructuredLine(rawLine) {
     let addrLabel = '';
     let recipientName = '';
 
-    const rest = parts.slice(1);
-    if (rest.length >= 1 && /^(?:seq|stop)s*#/i.test(rest[0])) {
+    const stripLabel = (s) => String(s || '').trim().replace(/^Label\s*#?\s*\d+\s*(?:[\u00B7\u2022·|:\-]+\s*)?/i, '').trim();
+    const stripDupSeq = (s) => (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.stripRedundantSeqPrefix)
+      ? StreetNormalizer.stripRedundantSeqPrefix(s)
+      : stripLabel(s).replace(/^(?:(?:Seq|Stop)\s*#?\s*[0-9A-Za-z.?-]+)\s*(?:[\u00B7\u2022·|:\-]+\s*)/i, '').trim();
+
+    const rest = parts.slice(1).map(stripLabel).filter(Boolean);
+    if (rest.length >= 1 && /^(?:seq|stop)\s*#?\s*[0-9.?]/i.test(rest[0])) {
       seqLabel = rest[0].replace(/^stop/i, 'Seq');
-      addrLabel = rest[1] || '';
-      recipientName = rest.slice(2).join(' · ');
+      addrLabel = stripDupSeq(rest[1] || '');
+      recipientName = stripDupSeq(rest.slice(2).join(' · '));
     } else {
-      addrLabel = rest[0] || '';
-      recipientName = rest.slice(1).join(' · ');
+      addrLabel = stripDupSeq(rest[0] || '');
+      recipientName = stripDupSeq(rest.slice(1).join(' · '));
     }
     return { tracking, seqLabel, addrLabel, recipientName };
   }
@@ -328,8 +340,8 @@ function parseBulkTaskStructuredLine(rawLine) {
 
   const pipeIdx = metaText.indexOf('|');
   if (pipeIdx !== -1) {
-    const pParts = metaText.split('|').map(s => s.trim());
-    if (/^(?:seq|stop)s*#/i.test(pParts[0])) {
+    const pParts = metaText.split('|').map(s => String(s || '').trim().replace(/^Label\s*#?\s*\d+\s*(?:[\u00B7\u2022·|:\-]+\s*)?/i, '').trim()).filter(Boolean);
+    if (pParts.length && /^(?:seq|stop)\s*#?\s*[0-9.?]/i.test(pParts[0])) {
       seqLabel = pParts[0].replace(/^stop/i, 'Seq');
       addrLabel = pParts[1] || '';
       recipientName = pParts.slice(2).join(' · ');
@@ -416,12 +428,20 @@ window.transferItemsToBulkTask = function(rawItems, sourceLabel) {
   }, 180);
 };
 
+function setBulkControlsDisabledState(isDisabled) {
+  const ids = ['#bulkPrintBtn', '#bulkPdfBtn', '#bulkCopyBtn', '#bulkExportMenuBtn', '#autoScrollBtn'];
+  ids.forEach(sel => {
+    if (isDisabled) $(sel).addClass('disabled');
+    else $(sel).removeClass('disabled');
+  });
+}
+
 async function processBatch(){
   const rawFieldText = $('#barcodesBatchText').val();
   const barcodeDisplay = $("#batchBarcodeDisplay");
 
-  if (barcodeDisplay.hasClass("scroll-mode")) {
-    resetAutoScroll();
+  if (typeof pauseBulkAutoScroll === 'function') {
+    pauseBulkAutoScroll(true);
   }
 
   barcodeDisplay.empty();
@@ -442,37 +462,45 @@ async function processBatch(){
   const html = [];
   for (const element of trackingData) {
     count = count + 1;
-    // Drop redundant "Label N · " prefix; use Seq #N + Recipient cleanly
-    const cleanSeq = element.seqLabel
-      ? element.seqLabel.replace(/^Label\s+\d+\s*[·|\-]?\s*/i, '').trim()
-      : ('Seq #' + count);
-    const subMeta = [cleanSeq, element.recipientName].filter(Boolean).join(' · ');
-    const hasAddr = Boolean(element.addrLabel && element.addrLabel.trim());
-    const primaryLine = hasAddr ? element.addrLabel.trim().toUpperCase() : subMeta;
-    const secondaryLine = hasAddr ? subMeta : '';
+    // Normalize through StreetNormalizer so preview & PDF share exact Line 1 ("SEQ #1") + Line 2 ("ADDRESS · RECIPIENT") without duplicate Seq prefix
+    const norm = (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.normalizePdfLabelItem)
+      ? StreetNormalizer.normalizePdfLabelItem({
+          trackingNumber: element.tracking,
+          seqLabel: element.seqLabel,
+          streetAddress: element.addrLabel,
+          recipientName: element.recipientName
+        }, count - 1)
+      : {
+          trackingNumber: element.tracking,
+          seqHeader: (element.seqLabel || ('SEQ #' + count)).toUpperCase(),
+          streetAddress: element.addrLabel || '',
+          recipientName: element.recipientName || '',
+          detailLine: [element.addrLabel, element.recipientName].filter(Boolean).join(' · ').toUpperCase()
+        };
+
+    const primaryLine = norm.seqHeader || ('SEQ #' + count);
+    const secondaryLine = norm.detailLine || '';
     const safeCanvasId = `bbc-${count}`;
 
     html.push(`
       <div class="label-card" style="background:#FFFFFF;"
-           data-tracking="${escapeHtml(element.tracking)}"
-           data-seq="${escapeHtml(cleanSeq)}"
-           data-recipient="${escapeHtml(element.recipientName || '')}"
-           data-addr="${escapeHtml(element.addrLabel || '')}">
+           data-tracking="${escapeHtml(norm.trackingNumber)}"
+           data-seq="${escapeHtml(primaryLine)}"
+           data-recipient="${escapeHtml(norm.recipientName || '')}"
+           data-addr="${escapeHtml(norm.streetAddress || '')}">
         <div class="w-100">
           <div class="label-addr-primary">${escapeHtml(primaryLine)}</div>
           ${secondaryLine ? `<div class="label-seq-sub">${escapeHtml(secondaryLine)}</div>` : ''}
         </div>
         <canvas id="${safeCanvasId}"></canvas>
-        <div class="label-tracking-mono">${escapeHtml(element.tracking)}</div>
+        <div class="label-tracking-mono">${escapeHtml(norm.trackingNumber)}</div>
       </div>
     `);
   }
 
   if (!count){
     barcodeDisplay.html('<p class="label-empty">No valid entries found. Add one barcode per line.</p>');
-    $("#bulkPrintBtn").addClass("disabled");
-    $("#bulkPdfBtn").addClass("disabled");
-    $("#autoScrollBtn").addClass("disabled");
+    setBulkControlsDisabledState(true);
     $("#bulkLabelCount").text("0 labels");
     return;
   }
@@ -500,9 +528,7 @@ async function processBatch(){
     }
   }
 
-  $("#bulkPrintBtn").removeClass("disabled");
-  $("#bulkPdfBtn").removeClass("disabled");
-  $("#autoScrollBtn").removeClass("disabled");
+  setBulkControlsDisabledState(false);
   $("#bulkLabelCount").text(count + (count === 1 ? " label" : " labels"));
   showToast(count + (count === 1 ? " label generated" : " labels generated"), "ok");
 }
@@ -512,11 +538,55 @@ function applyBulkLabelSize(sizeMode) {
   container.removeClass('bulk-size-small bulk-size-medium bulk-size-large bulk-size-full');
   const valid = ['small', 'medium', 'large', 'full'].includes(sizeMode) ? sizeMode : 'medium';
   container.addClass('bulk-size-' + valid);
+  const selectEl = document.getElementById('bulkLabelSize');
+  if (selectEl && selectEl.value !== valid) {
+    selectEl.value = valid;
+  }
+  try {
+    localStorage.setItem('bt_bulk_label_size', valid);
+  } catch (e) {}
+}
+
+function toggleBulkExportMenu(evt) {
+  if (evt && evt.stopPropagation) evt.stopPropagation();
+  const btn = $('#bulkExportMenuBtn');
+  if (btn.hasClass('disabled')) return;
+  const menu = $('#bulkExportMenu');
+  const isOpen = menu.is(':visible');
+  if (isOpen) {
+    closeBulkExportMenu();
+  } else {
+    menu.show();
+    btn.addClass('is-open').attr('aria-expanded', 'true');
+  }
+}
+
+function closeBulkExportMenu() {
+  $('#bulkExportMenu').hide();
+  $('#bulkExportMenuBtn').removeClass('is-open').attr('aria-expanded', 'false');
 }
 
 function printBulkLabels(){
   if ($("#bulkPrintBtn").hasClass("disabled")) return;
   window.print();
+}
+
+function copyBulkBarcodeList(){
+  if ($("#bulkCopyBtn").hasClass("disabled")) return;
+  const codes = [];
+  $("#batchBarcodeDisplay .label-card").each(function () {
+    const trk = ($(this).attr("data-tracking") || "").trim();
+    if (trk) codes.push(trk);
+  });
+  if (!codes.length) {
+    showToast("No barcodes to copy", "warn");
+    return;
+  }
+  navigator.clipboard.writeText(codes.join("\n")).then(function () {
+    showToast("Copied " + codes.length + (codes.length === 1 ? " barcode" : " barcodes") + " to clipboard", "ok");
+  }).catch(function () {
+    showToast("Copy failed — clipboard permission denied", "err");
+  });
 }
 
 function exportBulkPdf(){
@@ -789,62 +859,381 @@ function checkAndTrack() {
     render();
   }
 }
-let scrollInterval = null;
-function toggleAutoScroll() {
-  const container = $("#batchBarcodeDisplay");
-  const btn = $("#autoScrollBtn");
-  const speedSelect = $("#scrollSpeed");
-  
-  if (btn.hasClass("disabled")) return;
+/* -------------------------------------------------- Bulk Task Smooth rAF Auto Scroll Engine -------------------------------------------------- */
+const BULK_BASE_PX_PER_SECOND = 85; // 1x speed = 85 px/sec
+let bulkAutoScrollRafId = null;
+let bulkAutoScrollActive = false;
+let bulkAutoScrollLastTs = 0;
+let bulkAutoScrollSubPx = 0;
+let bulkAutoScrollTarget = null;
+let bulkAutoScrollWrapHoldUntil = 0;
+let bulkScrollSpeedMultiplier = 1;
+let bulkScrollLoopEnabled = false;
 
-  if (container.hasClass("scroll-mode") && scrollInterval) {
-    // Stop scrolling but keep the view so user can manually swipe
-    clearInterval(scrollInterval);
-    scrollInterval = null;
-    btn.text("Resume Scroll").removeClass("btn-accent").addClass("btn-secondary");
-  } else if (container.hasClass("scroll-mode")) {
-    // Resume scrolling
-    btn.text("Stop Scroll").removeClass("btn-secondary").addClass("btn-accent");
-    startScrollLoop(container, btn, speedSelect);
+function formatBulkSpeedBadge(mult) {
+  const n = Math.round(parseFloat(mult) * 100) / 100;
+  return n + 'x';
+}
+
+function syncBulkScrollPrefsUI() {
+  const labelText = formatBulkSpeedBadge(bulkScrollSpeedMultiplier);
+  $('#bulkSpeedBtnLabel').text(labelText);
+  const slider = document.getElementById('bulkScrollSpeedSlider');
+  if (slider) slider.value = String(bulkScrollSpeedMultiplier);
+  $('.bulk-speed-preset').each(function () {
+    const presetVal = parseFloat($(this).attr('data-scroll-speed'));
+    $(this).toggleClass('active', Math.abs(presetVal - bulkScrollSpeedMultiplier) < 0.01);
+  });
+  const loopEl = document.getElementById('bulkScrollLoopToggle');
+  if (loopEl) loopEl.checked = Boolean(bulkScrollLoopEnabled);
+}
+
+function initBulkTaskToolbarPrefs() {
+  try {
+    const savedSpeed = parseFloat(localStorage.getItem('bt_bulk_scroll_speed'));
+    if (!isNaN(savedSpeed) && savedSpeed >= 0.25 && savedSpeed <= 5) {
+      bulkScrollSpeedMultiplier = savedSpeed;
+    }
+    const savedLoop = localStorage.getItem('bt_bulk_scroll_loop');
+    if (savedLoop !== null) {
+      bulkScrollLoopEnabled = savedLoop === 'true';
+    }
+    const savedSize = localStorage.getItem('bt_bulk_label_size');
+    if (savedSize && ['small', 'medium', 'large', 'full'].includes(savedSize)) {
+      applyBulkLabelSize(savedSize);
+    }
+  } catch (e) {}
+  syncBulkScrollPrefsUI();
+}
+
+function toggleBulkSpeedStrip(evt) {
+  if (evt && evt.stopPropagation) evt.stopPropagation();
+  const strip = $('#bulkScrollSettingsStrip');
+  const btn = $('#bulkSpeedToggleBtn');
+  const willOpen = !strip.is(':visible');
+  if (willOpen) {
+    strip.slideDown(130);
+    btn.addClass('is-open').attr('aria-expanded', 'true');
   } else {
-    // Start scrolling (first time)
-    container.addClass("scroll-mode");
-    speedSelect.prop("disabled", false);
-    btn.text("Stop Scroll").removeClass("btn-secondary").addClass("btn-accent");
-    startScrollLoop(container, btn, speedSelect);
+    strip.slideUp(120);
+    btn.removeClass('is-open').attr('aria-expanded', 'false');
   }
 }
 
-function startScrollLoop(container, btn, speedSelect) {
-  clearInterval(scrollInterval);
-  scrollInterval = setInterval(() => {
-    const speed = parseFloat(speedSelect.val()) || 2.5;
-    const elem = container[0];
-    elem.scrollTop += speed;
-    
-    // Check if we hit the bottom
-    if (elem.scrollTop + elem.clientHeight >= elem.scrollHeight - 2) {
-       clearInterval(scrollInterval);
-       scrollInterval = null;
-       btn.text("Done (Reset)").removeClass("btn-accent").addClass("btn-secondary");
-       // When they click Done (Reset), we should probably reset the whole view
-       btn.off('click').on('click', resetAutoScroll);
+function setBulkScrollSpeed(val) {
+  const parsed = parseFloat(val);
+  if (isNaN(parsed) || parsed <= 0) return;
+  bulkScrollSpeedMultiplier = Math.min(4, Math.max(0.25, Math.round(parsed * 100) / 100));
+  try {
+    localStorage.setItem('bt_bulk_scroll_speed', String(bulkScrollSpeedMultiplier));
+  } catch (e) {}
+  syncBulkScrollPrefsUI();
+}
+
+function setBulkScrollLoop(enabled) {
+  bulkScrollLoopEnabled = Boolean(enabled);
+  try {
+    localStorage.setItem('bt_bulk_scroll_loop', bulkScrollLoopEnabled ? 'true' : 'false');
+  } catch (e) {}
+  syncBulkScrollPrefsUI();
+}
+
+function updateAutoScrollButtonUI(isScrolling) {
+  const btn = $('#autoScrollBtn');
+  const icon = $('#autoScrollIcon');
+  const label = $('#autoScrollLabel');
+  if (isScrolling) {
+    btn.addClass('is-scrolling');
+    icon.removeClass('bi-play-fill').addClass('bi-pause-fill');
+    label.text('Pause');
+  } else {
+    btn.removeClass('is-scrolling');
+    icon.removeClass('bi-pause-fill').addClass('bi-play-fill');
+    label.text('Scroll');
+  }
+}
+
+function resolveActiveBulkScrollTarget() {
+  const displayEl = document.getElementById('batchBarcodeDisplay');
+  // 1. Check if #batchBarcodeDisplay itself is an inner scroll container with vertical overflow
+  if (displayEl) {
+    const cs = window.getComputedStyle(displayEl);
+    if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll' || cs.overflowY === 'overlay') &&
+        displayEl.scrollHeight > displayEl.clientHeight + 10) {
+      return { type: 'element', el: displayEl };
     }
-  }, 20); // ~50fps
+    // 2. Walk up ancestors (e.g. .main) in case an inner pane is the constrained scroll container
+    let parent = displayEl.parentElement;
+    while (parent && parent !== document.body && parent !== document.documentElement) {
+      const pcs = window.getComputedStyle(parent);
+      if ((pcs.overflowY === 'auto' || pcs.overflowY === 'scroll' || pcs.overflowY === 'overlay') &&
+          parent.scrollHeight > parent.clientHeight + 10) {
+        return { type: 'element', el: parent };
+      }
+      parent = parent.parentElement;
+    }
+  }
+
+  // 3. Check window / document scrollingElement
+  const docScroller = document.scrollingElement || document.documentElement || document.body;
+  const winViewportH = window.innerHeight || docScroller.clientHeight || 0;
+  if (docScroller && docScroller.scrollHeight > winViewportH + 10) {
+    return { type: 'window', el: docScroller };
+  }
+
+  return null;
 }
+
+function getBulkTargetMetrics(target) {
+  if (!target) return { scrollTop: 0, maxScroll: 0, clientHeight: 0, scrollHeight: 0 };
+  if (target.type === 'window') {
+    const scroller = target.el;
+    const clientH = window.innerHeight || scroller.clientHeight || 0;
+    const scrollTop = window.pageYOffset !== undefined ? window.pageYOffset : scroller.scrollTop;
+    const scrollH = Math.max(scroller.scrollHeight, document.documentElement ? document.documentElement.scrollHeight : 0);
+    return {
+      scrollTop,
+      clientHeight: clientH,
+      scrollHeight: scrollH,
+      maxScroll: Math.max(0, scrollH - clientH)
+    };
+  }
+  const el = target.el;
+  return {
+    scrollTop: el.scrollTop,
+    clientHeight: el.clientHeight,
+    scrollHeight: el.scrollHeight,
+    maxScroll: Math.max(0, el.scrollHeight - el.clientHeight)
+  };
+}
+
+function setBulkTargetScrollTop(target, nextTop) {
+  if (!target) return;
+  if (target.type === 'window') {
+    window.scrollTo(0, nextTop);
+  } else if (target.el) {
+    target.el.scrollTop = nextTop;
+  }
+}
+
+function getBulkListTopAnchorOffset(target) {
+  if (!target || target.type !== 'window') {
+    const panel = document.getElementById('bulkPreviewPanel');
+    if (target && target.el && panel && target.el !== document.getElementById('batchBarcodeDisplay')) {
+      const containerRect = target.el.getBoundingClientRect();
+      const panelRect = panel.getBoundingClientRect();
+      return Math.max(0, target.el.scrollTop + (panelRect.top - containerRect.top) - 8);
+    }
+    return 0;
+  }
+  const panel = document.getElementById('bulkPreviewPanel');
+  if (!panel) return 0;
+  const topbar = document.querySelector('.topbar');
+  const topbarH = topbar ? topbar.offsetHeight : 48;
+  const rect = panel.getBoundingClientRect();
+  const currentY = window.pageYOffset || document.documentElement.scrollTop || 0;
+  return Math.max(0, Math.round(currentY + rect.top - topbarH - 8));
+}
+
+function doAllBulkLabelsFitSingleScreen(target) {
+  if (!target) return true;
+  const metrics = getBulkTargetMetrics(target);
+  if (metrics.maxScroll <= 10) return true;
+
+  // Also check if the barcode cards themselves fit completely inside one usable viewport
+  // (e.g. when only the top textarea above #bulkPreviewPanel caused a tiny page overflow)
+  const cards = document.querySelectorAll('#batchBarcodeDisplay .label-card');
+  if (!cards.length) return true;
+  const firstRect = cards[0].getBoundingClientRect();
+  const lastRect = cards[cards.length - 1].getBoundingClientRect();
+  const cardsHeightSpan = Math.max(0, lastRect.bottom - firstRect.top);
+
+  const topbar = document.querySelector('.topbar');
+  const navbar = document.querySelector('.navbar');
+  const toolbar = document.getElementById('bulkToolbarArea');
+  const reservedChrome = (topbar ? topbar.offsetHeight : 48) +
+                         (navbar ? navbar.offsetHeight : 64) +
+                         (toolbar ? toolbar.offsetHeight : 44) + 56;
+  const usableViewport = Math.max(180, metrics.clientHeight - reservedChrome);
+
+  const anchorTop = getBulkListTopAnchorOffset(target);
+  if (cardsHeightSpan <= usableViewport && metrics.maxScroll <= anchorTop + 16) {
+    return true;
+  }
+  return false;
+}
+
+function pauseBulkAutoScroll(silent) {
+  if (bulkAutoScrollRafId) {
+    cancelAnimationFrame(bulkAutoScrollRafId);
+    bulkAutoScrollRafId = null;
+  }
+  const wasActive = bulkAutoScrollActive;
+  bulkAutoScrollActive = false;
+  bulkAutoScrollLastTs = 0;
+  bulkAutoScrollSubPx = 0;
+  updateAutoScrollButtonUI(false);
+  if (wasActive && !silent) {
+    // subtle UI state update suffices without noisy toasts on manual pause
+  }
+}
+
 function resetAutoScroll() {
-  const container = $("#batchBarcodeDisplay");
-  const btn = $("#autoScrollBtn");
-  const speedSelect = $("#scrollSpeed");
-  clearInterval(scrollInterval);
-  scrollInterval = null;
-  container.removeClass("scroll-mode");
-  container[0].scrollTop = 0;
-  speedSelect.prop("disabled", true);
-  btn.text("Auto Scroll").removeClass("btn-accent").addClass("btn-secondary");
-  // ensure we unbind the custom reset click and bind the toggle
-  btn.off('click').on('click', toggleAutoScroll);
+  pauseBulkAutoScroll(true);
 }
+
+function stepBulkAutoScrollFrame(timestamp) {
+  if (!bulkAutoScrollActive) return;
+
+  const target = bulkAutoScrollTarget || resolveActiveBulkScrollTarget();
+  if (!target) {
+    pauseBulkAutoScroll(true);
+    return;
+  }
+  bulkAutoScrollTarget = target;
+
+  if (!bulkAutoScrollLastTs) {
+    bulkAutoScrollLastTs = timestamp;
+    bulkAutoScrollRafId = requestAnimationFrame(stepBulkAutoScrollFrame);
+    return;
+  }
+
+  // Clamp dt to 64ms max so background tab hiccups never jump abruptly
+  const dtSeconds = Math.min(0.064, Math.max(0, (timestamp - bulkAutoScrollLastTs) / 1000));
+  bulkAutoScrollLastTs = timestamp;
+
+  if (timestamp < bulkAutoScrollWrapHoldUntil) {
+    bulkAutoScrollRafId = requestAnimationFrame(stepBulkAutoScrollFrame);
+    return;
+  }
+
+  const metrics = getBulkTargetMetrics(target);
+  if (metrics.maxScroll <= 4) {
+    pauseBulkAutoScroll(true);
+    return;
+  }
+
+  const pxPerSecond = BULK_BASE_PX_PER_SECOND * bulkScrollSpeedMultiplier;
+  bulkAutoScrollSubPx += pxPerSecond * dtSeconds;
+
+  if (bulkAutoScrollSubPx >= 1) {
+    const stepPx = Math.trunc(bulkAutoScrollSubPx);
+    bulkAutoScrollSubPx -= stepPx;
+    const nextPos = Math.min(metrics.maxScroll, metrics.scrollTop + stepPx);
+    setBulkTargetScrollTop(target, nextPos);
+
+    if (nextPos >= metrics.maxScroll - 1.5) {
+      if (bulkScrollLoopEnabled) {
+        const topAnchor = getBulkListTopAnchorOffset(target);
+        setBulkTargetScrollTop(target, topAnchor);
+        bulkAutoScrollSubPx = 0;
+        bulkAutoScrollWrapHoldUntil = timestamp + 320;
+      } else {
+        pauseBulkAutoScroll(true);
+        return;
+      }
+    }
+  }
+
+  bulkAutoScrollRafId = requestAnimationFrame(stepBulkAutoScrollFrame);
+}
+
+function toggleAutoScroll() {
+  const btn = $('#autoScrollBtn');
+  if (btn.hasClass('disabled')) return;
+
+  if (bulkAutoScrollActive) {
+    pauseBulkAutoScroll(false);
+    return;
+  }
+
+  const cards = document.querySelectorAll('#batchBarcodeDisplay .label-card');
+  if (!cards.length) {
+    showToast('Generate barcodes first to auto-scroll', 'warn');
+    return;
+  }
+
+  const target = resolveActiveBulkScrollTarget();
+  if (!target || doAllBulkLabelsFitSingleScreen(target)) {
+    const previewPanel = document.getElementById('bulkPreviewPanel');
+    if (previewPanel && typeof previewPanel.scrollIntoView === 'function') {
+      previewPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    showToast('All labels fit on screen — add more or increase label size to scroll', 'warn');
+    pauseBulkAutoScroll(true);
+    return;
+  }
+
+  const metrics = getBulkTargetMetrics(target);
+  const topAnchor = getBulkListTopAnchorOffset(target);
+  // If user is already at the bottom of the list, wrap back to the top of Label Preview automatically
+  if (metrics.scrollTop >= metrics.maxScroll - 6) {
+    setBulkTargetScrollTop(target, topAnchor);
+  } else if (target.type === 'window' && metrics.scrollTop < topAnchor - 40) {
+    // Nudge smoothly to Label Preview header if still way above at top of textarea
+    setBulkTargetScrollTop(target, Math.max(0, topAnchor - 24));
+  }
+
+  bulkAutoScrollTarget = target;
+  bulkAutoScrollActive = true;
+  bulkAutoScrollLastTs = 0;
+  bulkAutoScrollSubPx = 0;
+  bulkAutoScrollWrapHoldUntil = 0;
+  updateAutoScrollButtonUI(true);
+  bulkAutoScrollRafId = requestAnimationFrame(stepBulkAutoScrollFrame);
+}
+
+// Auto-pause Bulk Auto Scroll on manual user touch-drag, mouse wheel, scroll keys, outside menu clicks & visibility change
+(function bindBulkScrollInteractionGuards() {
+  let touchStartedInToolbar = false;
+
+  document.addEventListener('touchstart', function (e) {
+    touchStartedInToolbar = Boolean(e.target && e.target.closest && e.target.closest('#bulkToolbarArea'));
+  }, { passive: true });
+
+  document.addEventListener('touchmove', function () {
+    if (bulkAutoScrollActive && !touchStartedInToolbar) {
+      pauseBulkAutoScroll(true);
+    }
+  }, { passive: true });
+
+  document.addEventListener('wheel', function (e) {
+    if (!bulkAutoScrollActive) return;
+    if (e.target && e.target.closest && e.target.closest('#bulkToolbarArea')) return;
+    pauseBulkAutoScroll(true);
+  }, { passive: true });
+
+  document.addEventListener('keydown', function (e) {
+    if (!bulkAutoScrollActive) return;
+    const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(e.key)) {
+      pauseBulkAutoScroll(true);
+    }
+  });
+
+  document.addEventListener('click', function (e) {
+    const wrap = document.getElementById('bulkExportDropdownWrap');
+    if (wrap && e.target && !wrap.contains(e.target)) {
+      closeBulkExportMenu();
+    }
+    if (e.key === 'Escape') {
+      closeBulkExportMenu();
+    }
+  });
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden && bulkAutoScrollActive) {
+      pauseBulkAutoScroll(true);
+    }
+  });
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initBulkTaskToolbarPrefs);
+  } else {
+    setTimeout(initBulkTaskToolbarPrefs, 0);
+  }
+})();
 // --- QR Code Logic ---
 const debouncedGenerateQr = debounce(generateQrCode, 200);
 

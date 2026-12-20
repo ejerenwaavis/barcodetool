@@ -1039,6 +1039,31 @@
     return String(str || '').trim().replace(/^Label\s*#?\s*\d+\s*(?:[\u00B7\u2022·|:\-]+\s*)?/i, '').trim();
   }
 
+  function stripRedundantSeqPrefix(str) {
+    let out = stripRedundantLabelPrefix(str);
+    // Repeatedly strip any leading "Seq #1 · " / "Stop #130 - " prefix from address/recipient fields
+    const rx = /^(?:(?:Seq|Stop)\s*#\s*[0-9A-Za-z.?-]+|(?:Seq|Stop)\s+[0-9.?]+)\s*(?:[\u00B7\u2022·|:\-]+\s*)/i;
+    while (rx.test(out)) {
+      out = out.replace(rx, '').trim();
+    }
+    if (/^(?:Seq|Stop)\s*#?\s*[0-9.?]+$/i.test(out)) {
+      return '';
+    }
+    return out;
+  }
+
+  function formatSeqHeaderUpper(seqStr, fallbackIndex) {
+    const cleaned = stripRedundantLabelPrefix(seqStr);
+    if (!cleaned || cleaned === '?' || cleaned === 'null' || cleaned === 'undefined') {
+      return 'SEQ #' + (fallbackIndex + 1);
+    }
+    const m = cleaned.match(/^(?:seq|stop)\s*#?\s*(.+)$/i);
+    if (m && m[1]) {
+      return 'SEQ #' + m[1].trim().toUpperCase();
+    }
+    return 'SEQ #' + cleaned.replace(/^#/, '').trim().toUpperCase();
+  }
+
   function normalizePdfLabelItem(rawItem, index) {
     if (!rawItem) return null;
     let tracking = '';
@@ -1058,8 +1083,8 @@
         const rawParts = trimmed.split('|').map(s => s.trim()).filter(Boolean);
         tracking = (rawParts[0] || '').toUpperCase();
         const rest = rawParts.slice(1).map(stripRedundantLabelPrefix).filter(Boolean);
-        if (rest.length && /^(?:seq|stop)\s*#/i.test(rest[0])) {
-          seqText = rest[0].replace(/^stop/i, 'Seq');
+        if (rest.length && /^(?:seq|stop)\s*#?\s*[0-9.?]/i.test(rest[0])) {
+          seqText = rest[0];
           streetAddress = rest[1] || '';
           recipientName = rest.slice(2).join(' · ');
         } else {
@@ -1072,8 +1097,8 @@
           tracking = trimmed.slice(0, commaIdx).trim().toUpperCase();
           const meta = trimmed.slice(commaIdx + 1).trim();
           const pParts = meta.split('|').map(stripRedundantLabelPrefix).filter(Boolean);
-          if (pParts.length && /^(?:seq|stop)\s*#/i.test(pParts[0])) {
-            seqText = pParts[0].replace(/^stop/i, 'Seq');
+          if (pParts.length && /^(?:seq|stop)\s*#?\s*[0-9.?]/i.test(pParts[0])) {
+            seqText = pParts[0];
             streetAddress = pParts[1] || '';
             recipientName = pParts.slice(2).join(' · ');
           } else {
@@ -1088,34 +1113,51 @@
       tracking = String(rawItem.trackingNumber || rawItem.tracking || rawItem.barcode || '').trim().toUpperCase();
       const rawSeq = String(rawItem.seqLabel || rawItem.rawSeqLabel || rawItem.seq || '').trim();
       if (rawSeq && rawSeq !== '?' && rawSeq !== 'null' && rawSeq !== 'undefined') {
-        const cleanedSeq = stripRedundantLabelPrefix(rawSeq);
-        if (cleanedSeq) {
-          seqText = /^(?:seq|stop)\s*#/i.test(cleanedSeq) ? cleanedSeq.replace(/^stop/i, 'Seq') : ('Seq #' + cleanedSeq);
-        }
+        seqText = stripRedundantLabelPrefix(rawSeq);
+      }
+      const rawAddr = stripRedundantLabelPrefix(rawItem.streetAddress || rawItem.addrLabel || rawItem.addressLine1 || rawItem.address || '');
+      if (!seqText && /^(?:seq|stop)\s*#?\s*[0-9.?]+/i.test(rawAddr)) {
+        const em = rawAddr.match(/^((?:seq|stop)\s*#?\s*[0-9A-Za-z.?-]+)(?:\s*[\u00B7\u2022·|:\-]+\s*|$)/i);
+        if (em) seqText = em[1].trim();
       }
       const csz = [rawItem.city, rawItem.state, rawItem.zip].filter(Boolean).join(' ').trim();
-      const baseAddr = stripRedundantLabelPrefix(rawItem.streetAddress || rawItem.addrLabel || rawItem.addressLine1 || rawItem.address || '');
+      const baseAddr = stripRedundantSeqPrefix(rawAddr);
       streetAddress = (baseAddr && csz && !baseAddr.toUpperCase().includes(csz.toUpperCase()))
         ? (baseAddr + ', ' + csz)
         : (baseAddr || csz);
-      recipientName = stripRedundantLabelPrefix(rawItem.recipientName || rawItem.recipient || rawItem.clientName || '');
+      recipientName = stripRedundantSeqPrefix(rawItem.recipientName || rawItem.recipient || rawItem.clientName || '');
     }
 
     if (!tracking) return null;
 
-    seqText = stripRedundantLabelPrefix(seqText);
-    recipientName = stripRedundantLabelPrefix(recipientName);
-    streetAddress = stripRedundantLabelPrefix(streetAddress);
-
-    if (!seqText) {
-      seqText = 'Seq #' + (index + 1);
+    // Extract embedded sequence if streetAddress itself started with "Seq #1 · 5635 LAUREL OAK DR"
+    if (!seqText && /^(?:seq|stop)\s*#?\s*[0-9.?]+/i.test(streetAddress)) {
+      const m = streetAddress.match(/^((?:seq|stop)\s*#?\s*[0-9A-Za-z.?-]+)\s*(?:[\u00B7\u2022·|:\-]+\s*)(.*)$/i);
+      if (m) {
+        seqText = m[1].trim();
+        streetAddress = m[2].trim();
+      } else if (/^(?:seq|stop)\s*#?\s*[0-9.?]+$/i.test(streetAddress)) {
+        seqText = streetAddress.trim();
+        streetAddress = '';
+      }
     }
 
-    const subMeta = [seqText, recipientName].filter(Boolean).join(' · ');
+    streetAddress = stripRedundantSeqPrefix(streetAddress);
+    recipientName = stripRedundantSeqPrefix(recipientName);
+
+    const seqHeader = formatSeqHeaderUpper(seqText, index);
+    const detailLine = [
+      streetAddress ? streetAddress.toUpperCase() : '',
+      recipientName ? recipientName.toUpperCase() : ''
+    ].filter(Boolean).join(' · ');
+
     return {
       trackingNumber: tracking,
+      seqHeader,
       streetAddress,
-      subMeta: subMeta.trim()
+      recipientName,
+      detailLine,
+      subMeta: detailLine
     };
   }
 
@@ -1170,19 +1212,18 @@
 
     // Pre-measure wrapped lines for every card so each 2-card row shares a uniform dynamic height
     const measuredCards = normalized.map((item) => {
-      const hasStreet = Boolean(item.streetAddress);
-      const primaryText = hasStreet ? item.streetAddress.toUpperCase() : item.subMeta;
-      const secondaryText = hasStreet ? item.subMeta : '';
+      const primaryText = item.seqHeader || 'SEQ #1';
+      const secondaryText = item.detailLine || '';
 
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9);
-      const line1Arr = wrapAndClampPdfLines(doc, primaryText, innerCardWidth, 2);
+      const line1Arr = wrapAndClampPdfLines(doc, primaryText, innerCardWidth, 1);
 
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8);
-      const line2Arr = secondaryText ? wrapAndClampPdfLines(doc, secondaryText, innerCardWidth, 1) : [];
+      const line2Arr = secondaryText ? wrapAndClampPdfLines(doc, secondaryText, innerCardWidth, 2) : [];
 
-      const headerH = (line1Arr.length * line1LineH) + (line2Arr.length ? (line2LineH + 1) : 0);
+      const headerH = (line1Arr.length * line1LineH) + (line2Arr.length ? ((line2Arr.length * line2LineH) + 1) : 0);
       const requiredCardH = Math.max(114, Math.ceil(cardPadding + headerH + 6 + barcodeDrawH + 4 + trackingLineH + cardPadding));
 
       return {
@@ -1217,7 +1258,7 @@
 
         let textCursorY = cardY + cardPadding + 8;
 
-        // Line 1: Bold 9pt Street Address (wrapped max 2 lines to innerCardWidth)
+        // Line 1: Bold 9pt "SEQ #1" header
         if (mc.line1Arr.length) {
           doc.setFont('helvetica', 'bold');
           doc.setFontSize(9);
@@ -1228,13 +1269,15 @@
           });
         }
 
-        // Line 2: Muted 8pt "Seq #1 · JIMMY ROBERTSON" (1 line clamped to innerCardWidth)
+        // Line 2: Clean 8pt "5635 LAUREL OAK DR, SUWANEE GA · CHRISTINE CARPIO" (wrapped up to 2 lines, no duplicate Seq prefix)
         if (mc.line2Arr.length) {
           doc.setFont('helvetica', 'normal');
           doc.setFontSize(8);
-          doc.setTextColor(100, 116, 139);
-          doc.text(mc.line2Arr[0], cardX + cardPadding, textCursorY + 0.5);
-          textCursorY += line2LineH + 1;
+          doc.setTextColor(51, 65, 85);
+          mc.line2Arr.forEach((ln) => {
+            doc.text(ln, cardX + cardPadding, textCursorY + 0.5);
+            textCursorY += line2LineH;
+          });
         }
 
         // Center: High-contrast Code 128 barcode with guaranteed left/right quiet zones
@@ -1304,6 +1347,8 @@
     parseSeqNoParts,
     computeSpatialSlotting,
     parseShippingBarcodePayload,
+    stripRedundantSeqPrefix,
+    formatSeqHeaderUpper,
     normalizePdfLabelItem,
     wrapAndClampPdfLines,
     exportSharedPdfLabelSheet

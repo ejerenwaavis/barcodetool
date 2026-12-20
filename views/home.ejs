@@ -975,43 +975,83 @@
             <button onclick="processBatch()" class="btn primary w-100">Display Barcodes</button>
           </div>
 
-          <div class="panel pt-3">
+          <div class="panel pt-3" id="bulkPreviewPanel">
             <!-- Clean Preview Header with Right-Aligned Label Count Badge -->
-            <div class="d-flex align-items-center justify-content-between mb-2.5 d-print-none">
+            <div class="d-flex align-items-center justify-content-between mb-2 d-print-none">
               <div class="section-label mb-0">Label Preview</div>
               <span class="bulk-count-badge mono" id="bulkLabelCount">0 labels</span>
             </div>
 
-            <!-- Uniform 2-Row Grid Toolbar (h-10 / 40px, rounded-xl, whitespace-nowrap) -->
-            <div class="bulk-toolbar-2x2 d-print-none">
-              <!-- Row 1: Primary Output Actions -->
-              <div class="bulk-toolbar-row">
-                <button type="button" class="bulk-ctrl-btn disabled" id="bulkPrintBtn" onclick="printBulkLabels()">
-                  <i class="bi bi-printer"></i>
-                  <span>Print Labels</span>
-                </button>
-                <button type="button" class="bulk-ctrl-btn is-accent disabled" id="bulkPdfBtn" onclick="exportBulkPdf()">
-                  <i class="bi bi-file-earmark-pdf"></i>
-                  <span>Export PDF</span>
-                </button>
-              </div>
-              <!-- Row 2: Display Controls -->
-              <div class="bulk-toolbar-row">
-                <select id="bulkLabelSize" class="bulk-ctrl-select" onchange="applyBulkLabelSize(this.value)" aria-label="Label card size">
-                  <option value="small">Size: Small</option>
-                  <option value="medium" selected>Size: Medium</option>
-                  <option value="large">Size: Large</option>
-                  <option value="full">Size: Full Width</option>
+            <!-- Single Compact Horizontal Action Row (h-9 / 36px, Display Barcodes stays sole orange CTA) -->
+            <div class="bulk-toolbar-area d-print-none" id="bulkToolbarArea">
+              <div class="bulk-toolbar-compact">
+                <!-- 1. Size Pill -->
+                <select id="bulkLabelSize" class="bulk-size-pill" onchange="applyBulkLabelSize(this.value)" aria-label="Label card size">
+                  <option value="small">Size: S</option>
+                  <option value="medium" selected>Size: M</option>
+                  <option value="large">Size: L</option>
+                  <option value="full">Size: Full</option>
                 </select>
-                <button type="button" class="bulk-ctrl-btn disabled" id="autoScrollBtn" onclick="toggleAutoScroll()">
-                  <i class="bi bi-distribute-vertical"></i>
-                  <span>Auto Scroll</span>
-                </button>
+
+                <!-- 2. Auto Scroll Split Control (▶ Scroll | 1x ▾) -->
+                <div class="bulk-scroll-split" role="group" aria-label="Auto Scroll controls">
+                  <button type="button" class="bulk-scroll-main-btn disabled" id="autoScrollBtn" onclick="toggleAutoScroll()">
+                    <i class="bi bi-play-fill" id="autoScrollIcon"></i>
+                    <span id="autoScrollLabel">Scroll</span>
+                  </button>
+                  <button type="button" class="bulk-scroll-speed-btn" id="bulkSpeedToggleBtn" onclick="toggleBulkSpeedStrip(event)" aria-expanded="false" title="Adjust scroll speed &amp; loop">
+                    <span id="bulkSpeedBtnLabel">1x</span>
+                    <i class="bi bi-chevron-down bulk-caret"></i>
+                  </button>
+                </div>
+
+                <!-- 3. Unified Export & Print Menu Button (↥ Export ▾) -->
+                <div class="bulk-export-wrap" id="bulkExportDropdownWrap">
+                  <button type="button" class="bulk-export-trigger disabled" id="bulkExportMenuBtn" onclick="toggleBulkExportMenu(event)" aria-expanded="false" title="Export, Print, or Copy Barcodes">
+                    <i class="bi bi-box-arrow-up"></i>
+                    <span class="bulk-export-trigger-text">Export</span>
+                    <i class="bi bi-chevron-down bulk-caret"></i>
+                  </button>
+                  <div class="bulk-export-dropdown" id="bulkExportMenu" role="menu" style="display:none;">
+                    <button type="button" class="bulk-export-item disabled" id="bulkPdfBtn" role="menuitem" onclick="exportBulkPdf(); closeBulkExportMenu();">
+                      <i class="bi bi-file-earmark-pdf"></i>
+                      <span>Export as PDF</span>
+                    </button>
+                    <button type="button" class="bulk-export-item disabled" id="bulkPrintBtn" role="menuitem" onclick="printBulkLabels(); closeBulkExportMenu();">
+                      <i class="bi bi-printer"></i>
+                      <span>Print Labels</span>
+                    </button>
+                    <button type="button" class="bulk-export-item disabled" id="bulkCopyBtn" role="menuitem" onclick="copyBulkBarcodeList(); closeBulkExportMenu();">
+                      <i class="bi bi-clipboard-check"></i>
+                      <span>Copy Barcode List</span>
+                    </button>
+                  </div>
+                </div>
               </div>
-              <input type="hidden" id="scrollSpeed" value="2.5">
+
+              <!-- Collapsible Speed Presets / Slider & Loop Strip -->
+              <div class="bulk-speed-strip" id="bulkScrollSettingsStrip" style="display:none;">
+                <div class="bulk-speed-presets-row">
+                  <span class="bulk-speed-strip-title">Speed</span>
+                  <div class="bulk-speed-preset-group" role="group" aria-label="Scroll speed presets">
+                    <button type="button" class="bulk-speed-preset" data-scroll-speed="0.5" onclick="setBulkScrollSpeed(0.5)" title="0.5x (Slow)">0.5x</button>
+                    <button type="button" class="bulk-speed-preset active" data-scroll-speed="1" onclick="setBulkScrollSpeed(1)" title="1x (Normal)">1x</button>
+                    <button type="button" class="bulk-speed-preset" data-scroll-speed="1.5" onclick="setBulkScrollSpeed(1.5)" title="1.5x">1.5x</button>
+                    <button type="button" class="bulk-speed-preset" data-scroll-speed="2" onclick="setBulkScrollSpeed(2)" title="2x (Fast)">2x</button>
+                    <button type="button" class="bulk-speed-preset" data-scroll-speed="3" onclick="setBulkScrollSpeed(3)" title="3x (Rapid)">3x</button>
+                  </div>
+                </div>
+                <div class="bulk-speed-slider-row">
+                  <input type="range" class="bulk-speed-range" id="bulkScrollSpeedSlider" min="0.5" max="3" step="0.25" value="1" oninput="setBulkScrollSpeed(this.value)" aria-label="Scroll speed multiplier">
+                  <label class="bulk-loop-switch" for="bulkScrollLoopToggle" title="Smoothly wrap back to top when reaching the bottom">
+                    <input type="checkbox" id="bulkScrollLoopToggle" onchange="setBulkScrollLoop(this.checked)">
+                    <span>Loop</span>
+                  </label>
+                </div>
+              </div>
             </div>
 
-            <div class="pt-2 bulk-size-medium" id="batchBarcodeDisplay">
+            <div class="pt-2 bulk-size-medium bulk-preview-grid" id="batchBarcodeDisplay">
               <p class="label-empty">Paste barcode entries above and tap Display Barcodes to generate a label sheet.</p>
             </div>
           </div>
