@@ -1042,7 +1042,7 @@
                   </div>
                 </div>
                 <div class="bulk-speed-slider-row">
-                  <input type="range" class="bulk-speed-range" id="bulkScrollSpeedSlider" min="0.5" max="3" step="0.25" value="1" oninput="setBulkScrollSpeed(this.value)" aria-label="Scroll speed multiplier">
+                  <input type="range" class="bulk-speed-range" id="bulkScrollSpeedSlider" min="0.5" max="3" step="0.25" value="1" oninput="setBulkScrollSpeed(this.value)" onchange="setBulkScrollSpeed(this.value)" aria-label="Scroll speed multiplier">
                   <label class="bulk-loop-switch" for="bulkScrollLoopToggle" title="Smoothly wrap back to top when reaching the bottom">
                     <input type="checkbox" id="bulkScrollLoopToggle" onchange="setBulkScrollLoop(this.checked)">
                     <span>Loop</span>
@@ -1051,8 +1051,11 @@
               </div>
             </div>
 
-            <div class="pt-2 bulk-size-medium bulk-preview-grid" id="batchBarcodeDisplay">
-              <p class="label-empty">Paste barcode entries above and tap Display Barcodes to generate a label sheet.</p>
+            <!-- Dedicated Scrollable Barcode List Container (barcodeListRef) — keeps header & speed controls pinned outside -->
+            <div class="bulk-barcode-list-scroller" id="bulkBarcodeListScroller">
+              <div class="pt-2 bulk-size-medium bulk-preview-grid" id="batchBarcodeDisplay">
+                <p class="label-empty">Paste barcode entries above and tap Display Barcodes to generate a label sheet.</p>
+              </div>
             </div>
           </div>
         </div>

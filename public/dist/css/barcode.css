@@ -1345,11 +1345,24 @@ body {
 
 /* -------------------------------------------------- bulk task labels -------------------------------------------------- */
 
+#bulkPreviewPanel {
+  scroll-margin-top: 56px;
+}
+
+.bulk-barcode-list-scroller {
+  max-height: 58vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-behavior: auto !important;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 4px;
+  padding-bottom: 96px;
+}
+
 #batchBarcodeDisplay {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
   gap: 12px;
-  padding-bottom: 112px; /* pb-28 clearance so final barcode scrolls clear of fixed bottom nav */
 }
 
 .label-card {
@@ -1476,6 +1489,11 @@ body {
     border: none !important;
     margin: 0 !important;
     padding: 0 !important;
+  }
+  .bulk-barcode-list-scroller {
+    max-height: none !important;
+    overflow: visible !important;
+    padding-bottom: 0 !important;
   }
   #batchBarcodeDisplay {
     grid-template-columns: repeat(3, 1fr) !important;

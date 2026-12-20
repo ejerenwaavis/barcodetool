@@ -443,6 +443,10 @@ async function processBatch(){
   if (typeof pauseBulkAutoScroll === 'function') {
     pauseBulkAutoScroll(true);
   }
+  const listScrollerEl = document.getElementById('bulkBarcodeListScroller');
+  if (listScrollerEl) {
+    listScrollerEl.scrollTop = 0;
+  }
 
   barcodeDisplay.empty();
   let count = 0;
@@ -859,16 +863,25 @@ function checkAndTrack() {
     render();
   }
 }
-/* -------------------------------------------------- Bulk Task Smooth rAF Auto Scroll Engine -------------------------------------------------- */
-const BULK_BASE_PX_PER_SECOND = 85; // 1x speed = 85 px/sec
+/* -------------------------------------------------- Bulk Task Dedicated Container rAF Auto Scroll Engine -------------------------------------------------- */
+const BASE_PX_PER_SEC = 75; // 0.5x = 37.5 px/s, 1x = 75 px/s, 1.5x = 112.5 px/s, 2x = 150 px/s, 3x = 225 px/s
+const speedRef = { current: 1 };
+const loopRef = { current: false };
+const subPixelRef = { current: 0 };
+const barcodeListRef = {
+  get current() {
+    return document.getElementById('bulkBarcodeListScroller');
+  }
+};
+const previewCardRef = {
+  get current() {
+    return document.getElementById('bulkPreviewPanel');
+  }
+};
+
 let bulkAutoScrollRafId = null;
 let bulkAutoScrollActive = false;
-let bulkAutoScrollLastTs = 0;
-let bulkAutoScrollSubPx = 0;
-let bulkAutoScrollTarget = null;
-let bulkAutoScrollWrapHoldUntil = 0;
-let bulkScrollSpeedMultiplier = 1;
-let bulkScrollLoopEnabled = false;
+let bulkAutoScrollLastTime = 0;
 
 function formatBulkSpeedBadge(mult) {
   const n = Math.round(parseFloat(mult) * 100) / 100;
@@ -876,33 +889,54 @@ function formatBulkSpeedBadge(mult) {
 }
 
 function syncBulkScrollPrefsUI() {
-  const labelText = formatBulkSpeedBadge(bulkScrollSpeedMultiplier);
+  const currentSpeed = speedRef.current;
+  const labelText = formatBulkSpeedBadge(currentSpeed);
   $('#bulkSpeedBtnLabel').text(labelText);
   const slider = document.getElementById('bulkScrollSpeedSlider');
-  if (slider) slider.value = String(bulkScrollSpeedMultiplier);
+  if (slider) slider.value = String(currentSpeed);
   $('.bulk-speed-preset').each(function () {
     const presetVal = parseFloat($(this).attr('data-scroll-speed'));
-    $(this).toggleClass('active', Math.abs(presetVal - bulkScrollSpeedMultiplier) < 0.01);
+    $(this).toggleClass('active', Math.abs(presetVal - currentSpeed) < 0.01);
   });
   const loopEl = document.getElementById('bulkScrollLoopToggle');
-  if (loopEl) loopEl.checked = Boolean(bulkScrollLoopEnabled);
+  if (loopEl) loopEl.checked = Boolean(loopRef.current);
+}
+
+function bindBarcodeListDirectInterrupts() {
+  const listEl = barcodeListRef.current;
+  if (!listEl || listEl.dataset.bulkInterruptBound === 'true') return;
+  listEl.dataset.bulkInterruptBound = 'true';
+  listEl.style.scrollBehavior = 'auto';
+
+  listEl.addEventListener('touchstart', function () {
+    if (bulkAutoScrollActive) {
+      pauseBulkAutoScroll(true);
+    }
+  }, { passive: true });
+
+  listEl.addEventListener('wheel', function () {
+    if (bulkAutoScrollActive) {
+      pauseBulkAutoScroll(true);
+    }
+  }, { passive: true });
 }
 
 function initBulkTaskToolbarPrefs() {
   try {
     const savedSpeed = parseFloat(localStorage.getItem('bt_bulk_scroll_speed'));
     if (!isNaN(savedSpeed) && savedSpeed >= 0.25 && savedSpeed <= 5) {
-      bulkScrollSpeedMultiplier = savedSpeed;
+      speedRef.current = savedSpeed;
     }
     const savedLoop = localStorage.getItem('bt_bulk_scroll_loop');
     if (savedLoop !== null) {
-      bulkScrollLoopEnabled = savedLoop === 'true';
+      loopRef.current = savedLoop === 'true';
     }
     const savedSize = localStorage.getItem('bt_bulk_label_size');
     if (savedSize && ['small', 'medium', 'large', 'full'].includes(savedSize)) {
       applyBulkLabelSize(savedSize);
     }
   } catch (e) {}
+  bindBarcodeListDirectInterrupts();
   syncBulkScrollPrefsUI();
 }
 
@@ -923,17 +957,20 @@ function toggleBulkSpeedStrip(evt) {
 function setBulkScrollSpeed(val) {
   const parsed = parseFloat(val);
   if (isNaN(parsed) || parsed <= 0) return;
-  bulkScrollSpeedMultiplier = Math.min(4, Math.max(0.25, Math.round(parsed * 100) / 100));
+  const nextSpeed = Math.min(4, Math.max(0.25, Math.round(parsed * 100) / 100));
+  // Update live ref immediately so active requestAnimationFrame loop reflects speed on next frame
+  speedRef.current = nextSpeed;
   try {
-    localStorage.setItem('bt_bulk_scroll_speed', String(bulkScrollSpeedMultiplier));
+    localStorage.setItem('bt_bulk_scroll_speed', String(nextSpeed));
   } catch (e) {}
   syncBulkScrollPrefsUI();
 }
 
 function setBulkScrollLoop(enabled) {
-  bulkScrollLoopEnabled = Boolean(enabled);
+  const nextLoop = Boolean(enabled);
+  loopRef.current = nextLoop;
   try {
-    localStorage.setItem('bt_bulk_scroll_loop', bulkScrollLoopEnabled ? 'true' : 'false');
+    localStorage.setItem('bt_bulk_scroll_loop', nextLoop ? 'true' : 'false');
   } catch (e) {}
   syncBulkScrollPrefsUI();
 }
@@ -953,185 +990,53 @@ function updateAutoScrollButtonUI(isScrolling) {
   }
 }
 
-function resolveActiveBulkScrollTarget() {
-  const displayEl = document.getElementById('batchBarcodeDisplay');
-  // 1. Check if #batchBarcodeDisplay itself is an inner scroll container with vertical overflow
-  if (displayEl) {
-    const cs = window.getComputedStyle(displayEl);
-    if ((cs.overflowY === 'auto' || cs.overflowY === 'scroll' || cs.overflowY === 'overlay') &&
-        displayEl.scrollHeight > displayEl.clientHeight + 10) {
-      return { type: 'element', el: displayEl };
-    }
-    // 2. Walk up ancestors (e.g. .main) in case an inner pane is the constrained scroll container
-    let parent = displayEl.parentElement;
-    while (parent && parent !== document.body && parent !== document.documentElement) {
-      const pcs = window.getComputedStyle(parent);
-      if ((pcs.overflowY === 'auto' || pcs.overflowY === 'scroll' || pcs.overflowY === 'overlay') &&
-          parent.scrollHeight > parent.clientHeight + 10) {
-        return { type: 'element', el: parent };
-      }
-      parent = parent.parentElement;
-    }
-  }
-
-  // 3. Check window / document scrollingElement
-  const docScroller = document.scrollingElement || document.documentElement || document.body;
-  const winViewportH = window.innerHeight || docScroller.clientHeight || 0;
-  if (docScroller && docScroller.scrollHeight > winViewportH + 10) {
-    return { type: 'window', el: docScroller };
-  }
-
-  return null;
-}
-
-function getBulkTargetMetrics(target) {
-  if (!target) return { scrollTop: 0, maxScroll: 0, clientHeight: 0, scrollHeight: 0 };
-  if (target.type === 'window') {
-    const scroller = target.el;
-    const clientH = window.innerHeight || scroller.clientHeight || 0;
-    const scrollTop = window.pageYOffset !== undefined ? window.pageYOffset : scroller.scrollTop;
-    const scrollH = Math.max(scroller.scrollHeight, document.documentElement ? document.documentElement.scrollHeight : 0);
-    return {
-      scrollTop,
-      clientHeight: clientH,
-      scrollHeight: scrollH,
-      maxScroll: Math.max(0, scrollH - clientH)
-    };
-  }
-  const el = target.el;
-  return {
-    scrollTop: el.scrollTop,
-    clientHeight: el.clientHeight,
-    scrollHeight: el.scrollHeight,
-    maxScroll: Math.max(0, el.scrollHeight - el.clientHeight)
-  };
-}
-
-function setBulkTargetScrollTop(target, nextTop) {
-  if (!target) return;
-  if (target.type === 'window') {
-    window.scrollTo(0, nextTop);
-  } else if (target.el) {
-    target.el.scrollTop = nextTop;
-  }
-}
-
-function getBulkListTopAnchorOffset(target) {
-  if (!target || target.type !== 'window') {
-    const panel = document.getElementById('bulkPreviewPanel');
-    if (target && target.el && panel && target.el !== document.getElementById('batchBarcodeDisplay')) {
-      const containerRect = target.el.getBoundingClientRect();
-      const panelRect = panel.getBoundingClientRect();
-      return Math.max(0, target.el.scrollTop + (panelRect.top - containerRect.top) - 8);
-    }
-    return 0;
-  }
-  const panel = document.getElementById('bulkPreviewPanel');
-  if (!panel) return 0;
-  const topbar = document.querySelector('.topbar');
-  const topbarH = topbar ? topbar.offsetHeight : 48;
-  const rect = panel.getBoundingClientRect();
-  const currentY = window.pageYOffset || document.documentElement.scrollTop || 0;
-  return Math.max(0, Math.round(currentY + rect.top - topbarH - 8));
-}
-
-function doAllBulkLabelsFitSingleScreen(target) {
-  if (!target) return true;
-  const metrics = getBulkTargetMetrics(target);
-  if (metrics.maxScroll <= 10) return true;
-
-  // Also check if the barcode cards themselves fit completely inside one usable viewport
-  // (e.g. when only the top textarea above #bulkPreviewPanel caused a tiny page overflow)
-  const cards = document.querySelectorAll('#batchBarcodeDisplay .label-card');
-  if (!cards.length) return true;
-  const firstRect = cards[0].getBoundingClientRect();
-  const lastRect = cards[cards.length - 1].getBoundingClientRect();
-  const cardsHeightSpan = Math.max(0, lastRect.bottom - firstRect.top);
-
-  const topbar = document.querySelector('.topbar');
-  const navbar = document.querySelector('.navbar');
-  const toolbar = document.getElementById('bulkToolbarArea');
-  const reservedChrome = (topbar ? topbar.offsetHeight : 48) +
-                         (navbar ? navbar.offsetHeight : 64) +
-                         (toolbar ? toolbar.offsetHeight : 44) + 56;
-  const usableViewport = Math.max(180, metrics.clientHeight - reservedChrome);
-
-  const anchorTop = getBulkListTopAnchorOffset(target);
-  if (cardsHeightSpan <= usableViewport && metrics.maxScroll <= anchorTop + 16) {
-    return true;
-  }
-  return false;
-}
-
-function pauseBulkAutoScroll(silent) {
+function pauseBulkAutoScroll() {
   if (bulkAutoScrollRafId) {
     cancelAnimationFrame(bulkAutoScrollRafId);
     bulkAutoScrollRafId = null;
   }
-  const wasActive = bulkAutoScrollActive;
   bulkAutoScrollActive = false;
-  bulkAutoScrollLastTs = 0;
-  bulkAutoScrollSubPx = 0;
+  bulkAutoScrollLastTime = 0;
+  subPixelRef.current = 0;
   updateAutoScrollButtonUI(false);
-  if (wasActive && !silent) {
-    // subtle UI state update suffices without noisy toasts on manual pause
-  }
 }
 
 function resetAutoScroll() {
-  pauseBulkAutoScroll(true);
+  pauseBulkAutoScroll();
 }
 
-function stepBulkAutoScrollFrame(timestamp) {
+function stepBulkAutoScrollFrame(now) {
   if (!bulkAutoScrollActive) return;
 
-  const target = bulkAutoScrollTarget || resolveActiveBulkScrollTarget();
-  if (!target) {
-    pauseBulkAutoScroll(true);
+  const el = barcodeListRef.current;
+  if (!el) {
+    pauseBulkAutoScroll();
     return;
   }
-  bulkAutoScrollTarget = target;
 
-  if (!bulkAutoScrollLastTs) {
-    bulkAutoScrollLastTs = timestamp;
+  if (!bulkAutoScrollLastTime) {
+    bulkAutoScrollLastTime = now;
     bulkAutoScrollRafId = requestAnimationFrame(stepBulkAutoScrollFrame);
     return;
   }
 
-  // Clamp dt to 64ms max so background tab hiccups never jump abruptly
-  const dtSeconds = Math.min(0.064, Math.max(0, (timestamp - bulkAutoScrollLastTs) / 1000));
-  bulkAutoScrollLastTs = timestamp;
+  const dt = Math.min(Math.max((now - bulkAutoScrollLastTime) / 1000, 0), 0.1);
+  bulkAutoScrollLastTime = now;
 
-  if (timestamp < bulkAutoScrollWrapHoldUntil) {
-    bulkAutoScrollRafId = requestAnimationFrame(stepBulkAutoScrollFrame);
-    return;
+  subPixelRef.current += BASE_PX_PER_SEC * speedRef.current * dt;
+  const wholePx = Math.trunc(subPixelRef.current);
+  if (wholePx >= 1) {
+    el.scrollTop += wholePx;
+    subPixelRef.current -= wholePx;
   }
 
-  const metrics = getBulkTargetMetrics(target);
-  if (metrics.maxScroll <= 4) {
-    pauseBulkAutoScroll(true);
-    return;
-  }
-
-  const pxPerSecond = BULK_BASE_PX_PER_SECOND * bulkScrollSpeedMultiplier;
-  bulkAutoScrollSubPx += pxPerSecond * dtSeconds;
-
-  if (bulkAutoScrollSubPx >= 1) {
-    const stepPx = Math.trunc(bulkAutoScrollSubPx);
-    bulkAutoScrollSubPx -= stepPx;
-    const nextPos = Math.min(metrics.maxScroll, metrics.scrollTop + stepPx);
-    setBulkTargetScrollTop(target, nextPos);
-
-    if (nextPos >= metrics.maxScroll - 1.5) {
-      if (bulkScrollLoopEnabled) {
-        const topAnchor = getBulkListTopAnchorOffset(target);
-        setBulkTargetScrollTop(target, topAnchor);
-        bulkAutoScrollSubPx = 0;
-        bulkAutoScrollWrapHoldUntil = timestamp + 320;
-      } else {
-        pauseBulkAutoScroll(true);
-        return;
-      }
+  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) {
+    if (loopRef.current) {
+      el.scrollTop = 0;
+      subPixelRef.current = 0;
+    } else {
+      pauseBulkAutoScroll();
+      return;
     }
   }
 
@@ -1143,7 +1048,7 @@ function toggleAutoScroll() {
   if (btn.hasClass('disabled')) return;
 
   if (bulkAutoScrollActive) {
-    pauseBulkAutoScroll(false);
+    pauseBulkAutoScroll();
     return;
   }
 
@@ -1153,70 +1058,44 @@ function toggleAutoScroll() {
     return;
   }
 
-  const target = resolveActiveBulkScrollTarget();
-  if (!target || doAllBulkLabelsFitSingleScreen(target)) {
-    const previewPanel = document.getElementById('bulkPreviewPanel');
-    if (previewPanel && typeof previewPanel.scrollIntoView === 'function') {
-      previewPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-    showToast('All labels fit on screen — add more or increase label size to scroll', 'warn');
-    pauseBulkAutoScroll(true);
+  bindBarcodeListDirectInterrupts();
+  const el = barcodeListRef.current;
+  if (!el) return;
+  el.style.scrollBehavior = 'auto';
+
+  // Frame Label Preview card cleanly once so pinned controls & scroll container sit in view
+  const previewCard = previewCardRef.current;
+  if (previewCard && typeof previewCard.scrollIntoView === 'function') {
+    previewCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  if (el.scrollHeight <= el.clientHeight + 2) {
+    showToast('All labels fit in view — add more or increase label size to scroll', 'warn');
+    pauseBulkAutoScroll();
     return;
   }
 
-  const metrics = getBulkTargetMetrics(target);
-  const topAnchor = getBulkListTopAnchorOffset(target);
-  // If user is already at the bottom of the list, wrap back to the top of Label Preview automatically
-  if (metrics.scrollTop >= metrics.maxScroll - 6) {
-    setBulkTargetScrollTop(target, topAnchor);
-  } else if (target.type === 'window' && metrics.scrollTop < topAnchor - 40) {
-    // Nudge smoothly to Label Preview header if still way above at top of textarea
-    setBulkTargetScrollTop(target, Math.max(0, topAnchor - 24));
+  // If already at the bottom of the barcode list, start cleanly from the top
+  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) {
+    el.scrollTop = 0;
   }
 
-  bulkAutoScrollTarget = target;
   bulkAutoScrollActive = true;
-  bulkAutoScrollLastTs = 0;
-  bulkAutoScrollSubPx = 0;
-  bulkAutoScrollWrapHoldUntil = 0;
+  bulkAutoScrollLastTime = 0;
+  subPixelRef.current = 0;
   updateAutoScrollButtonUI(true);
   bulkAutoScrollRafId = requestAnimationFrame(stepBulkAutoScrollFrame);
 }
 
-// Auto-pause Bulk Auto Scroll on manual user touch-drag, mouse wheel, scroll keys, outside menu clicks & visibility change
-(function bindBulkScrollInteractionGuards() {
-  let touchStartedInToolbar = false;
-
-  document.addEventListener('touchstart', function (e) {
-    touchStartedInToolbar = Boolean(e.target && e.target.closest && e.target.closest('#bulkToolbarArea'));
-  }, { passive: true });
-
-  document.addEventListener('touchmove', function () {
-    if (bulkAutoScrollActive && !touchStartedInToolbar) {
-      pauseBulkAutoScroll(true);
-    }
-  }, { passive: true });
-
-  document.addEventListener('wheel', function (e) {
-    if (!bulkAutoScrollActive) return;
-    if (e.target && e.target.closest && e.target.closest('#bulkToolbarArea')) return;
-    pauseBulkAutoScroll(true);
-  }, { passive: true });
-
-  document.addEventListener('keydown', function (e) {
-    if (!bulkAutoScrollActive) return;
-    const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(e.key)) {
-      pauseBulkAutoScroll(true);
-    }
-  });
-
+(function bindBulkMenuAndLifecycleGuards() {
   document.addEventListener('click', function (e) {
     const wrap = document.getElementById('bulkExportDropdownWrap');
     if (wrap && e.target && !wrap.contains(e.target)) {
       closeBulkExportMenu();
     }
+  });
+
+  document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') {
       closeBulkExportMenu();
     }
@@ -1224,7 +1103,7 @@ function toggleAutoScroll() {
 
   document.addEventListener('visibilitychange', function () {
     if (document.hidden && bulkAutoScrollActive) {
-      pauseBulkAutoScroll(true);
+      pauseBulkAutoScroll();
     }
   });
 
