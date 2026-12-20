@@ -8,9 +8,16 @@
   'use strict';
 
   const DEFAULT_ZONES = [
-    { id: 'zone_a', name: 'Zone A', shortLabel: 'A', color: '#ec4899', driverName: '', isRemainderZone: false, streets: [] },
-    { id: 'zone_b', name: 'Zone B', shortLabel: 'B', color: '#8b5cf6', driverName: '', isRemainderZone: false, streets: [] },
-    { id: 'zone_c', name: 'Zone C', shortLabel: 'C', color: '#3b82f6', driverName: '', isRemainderZone: false, streets: [] }
+    { id: 'zone_a', label: 'Zone A', name: 'Zone A', shortLabel: 'A', color: '#ec4899', driverName: '', isRemainderZone: false, streets: [], rules: { stopRanges: [], streets: [] } },
+    { id: 'zone_b', label: 'Zone B', name: 'Zone B', shortLabel: 'B', color: '#8b5cf6', driverName: '', isRemainderZone: false, streets: [], rules: { stopRanges: [], streets: [] } },
+    { id: 'zone_c', label: 'Zone C', name: 'Zone C', shortLabel: 'C', color: '#3b82f6', driverName: '', isRemainderZone: false, streets: [], rules: { stopRanges: [], streets: [] } }
+  ];
+
+  const SEED_ROUTE_PROFILES = [
+    { routeId: '334', routeName: 'Route 334 • Suwanee', dominantZips: ['30024'] },
+    { routeId: '336', routeName: 'Route 336 • Cumming', dominantZips: ['30040', '30041'] },
+    { routeId: '337', routeName: 'Route 337 • Alpharetta', dominantZips: ['30004', '30005', '30009', '30022'] },
+    { routeId: 'default', routeName: 'General Route', dominantZips: [] }
   ];
 
   const US_STATES = new Set([
@@ -175,7 +182,7 @@
       }
     }
 
-    let upper = line.toUpperCase().replace(/[.,;:]+/g, ' ').replace(/\s+/g, ' ').trim();
+    let upper = line.toUpperCase().replace(/[.,;:'"()]+/g, ' ').replace(/\s+/g, ' ').trim();
 
     let houseNumber = null;
     const houseMatch = upper.match(/^(\d+)(?:[A-Z]|-[A-Z0-9]+)?\s+(.*)$/);
@@ -187,6 +194,7 @@
     upper = upper
       .replace(/\s+(?:APT|APARTMENT|STE|SUITE|UNIT|BLDG|BUILDING|FL|FLOOR|RM|ROOM|LOT|TRLR)\b.*$/i, '')
       .replace(/\s+#.*$/, '')
+      .replace(/[^A-Z0-9\s]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
 
@@ -217,33 +225,46 @@
     };
   }
 
-  function ensureZoneConfig(rawCfg) {
-    const cfg = (rawCfg && typeof rawCfg === 'object') ? rawCfg : {};
-    const out = {
-      outlierGapThreshold: Number.isFinite(Number(cfg.outlierGapThreshold)) ? Number(cfg.outlierGapThreshold) : 15,
-      zones: []
-    };
-
+  function normalizeZonesArray(rawZonesInput) {
     const palette = ['#ec4899', '#8b5cf6', '#3b82f6', '#10b981', '#f59e0b', '#ef4444'];
-    const rawZones = Array.isArray(cfg.zones) && cfg.zones.length > 0
-      ? cfg.zones
+    const rawZones = Array.isArray(rawZonesInput) && rawZonesInput.length > 0
+      ? rawZonesInput
       : JSON.parse(JSON.stringify(DEFAULT_ZONES));
 
+    const zones = [];
     let remainderClaimed = false;
+
     rawZones.forEach((z, idx) => {
       if (!z || typeof z !== 'object') return;
       const letter = String.fromCharCode(65 + (idx % 26));
-      const name = String(z.name || ('Zone ' + letter)).trim() || ('Zone ' + letter);
-      const shortMatch = name.match(/^Zone\s+([A-Z0-9]{1,3})$/i);
-      const shortLabel = String(z.shortLabel || (shortMatch ? shortMatch[1].toUpperCase() : name.slice(0, 3).toUpperCase())).trim();
+      const rawTitle = String(z.name || z.label || ('Zone ' + letter)).trim() || ('Zone ' + letter);
+      const shortMatch = rawTitle.match(/^Zone\s+([A-Z0-9]{1,3})$/i);
+      const shortLabel = String(z.shortLabel || (shortMatch ? shortMatch[1].toUpperCase() : rawTitle.slice(0, 3).toUpperCase())).trim();
+
+      const combinedRawStreets = []
+        .concat(z.rules && Array.isArray(z.rules.streets) ? z.rules.streets : [])
+        .concat(Array.isArray(z.streets) ? z.streets : []);
 
       const dedupedStreets = [];
       const seen = new Set();
-      (Array.isArray(z.streets) ? z.streets : []).forEach((st) => {
-        const norm = normalizeStreetAddress(st).normalizedStreet || String(st || '').toUpperCase().trim();
+      combinedRawStreets.forEach((st) => {
+        const norm = normalizeStreetAddress(st).normalizedStreet || String(st || '').toUpperCase().replace(/[^A-Z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
         if (norm && !seen.has(norm)) {
           seen.add(norm);
           dedupedStreets.push(norm);
+        }
+      });
+
+      const rawRanges = (z.rules && Array.isArray(z.rules.stopRanges))
+        ? z.rules.stopRanges
+        : (Array.isArray(z.stopRanges) ? z.stopRanges : []);
+      const cleanRanges = [];
+      rawRanges.forEach((r) => {
+        if (!r || typeof r !== 'object') return;
+        const s = parseInt(r.start, 10);
+        const e = parseInt(r.end, 10);
+        if (Number.isFinite(s) && Number.isFinite(e)) {
+          cleanRanges.push({ start: Math.min(s, e), end: Math.max(s, e) });
         }
       });
 
@@ -253,22 +274,240 @@
         else remainderClaimed = true;
       }
 
-      out.zones.push({
-        id: String(z.id || ('zone_' + letter.toLowerCase())),
-        name,
+      const rawId = String(z.id || ('zone_' + letter.toLowerCase())).trim();
+      zones.push({
+        id: rawId,
+        label: rawTitle,
+        name: rawTitle,
         shortLabel,
         color: String(z.color || palette[idx % palette.length]),
         driverName: String(z.driverName || '').trim(),
         isRemainderZone: isRem,
-        streets: dedupedStreets
+        streets: dedupedStreets,
+        stopRanges: cleanRanges,
+        rules: {
+          stopRanges: cleanRanges.map(r => ({ start: r.start, end: r.end })),
+          streets: dedupedStreets.slice()
+        }
       });
     });
 
-    if (!out.zones.length) {
-      out.zones = JSON.parse(JSON.stringify(DEFAULT_ZONES));
+    return zones.length ? zones : normalizeZonesArray(DEFAULT_ZONES);
+  }
+
+  function normalizeRouteProfileObject(rawProfile, fallbackId) {
+    const p = (rawProfile && typeof rawProfile === 'object') ? rawProfile : {};
+    const routeId = String(p.routeId || fallbackId || 'default').trim() || 'default';
+    const routeName = String(p.routeName || (routeId === 'default' ? 'General Route' : ('Route ' + routeId))).trim();
+    const dominantZips = Array.from(new Set(
+      (Array.isArray(p.dominantZips) ? p.dominantZips : [])
+        .map(z => String(z || '').trim().slice(0, 5))
+        .filter(z => /^\d{5}$/.test(z))
+    ));
+    return {
+      routeId,
+      routeName,
+      dominantZips,
+      zones: normalizeZonesArray(p.zones),
+      updatedAt: p.updatedAt || new Date().toISOString()
+    };
+  }
+
+  function ensureZoneConfig(rawCfg, internalOpts) {
+    const cfg = (rawCfg && typeof rawCfg === 'object') ? rawCfg : {};
+    const opts = internalOpts || {};
+    const outlierGapThreshold = Number.isFinite(Number(cfg.outlierGapThreshold)) ? Number(cfg.outlierGapThreshold) : 15;
+
+    const profilesMap = {};
+    // 1. Seed defaults first
+    SEED_ROUTE_PROFILES.forEach((seed) => {
+      profilesMap[seed.routeId] = normalizeRouteProfileObject({
+        routeId: seed.routeId,
+        routeName: seed.routeName,
+        dominantZips: seed.dominantZips,
+        zones: JSON.parse(JSON.stringify(DEFAULT_ZONES)),
+        updatedAt: cfg.updatedAt || new Date().toISOString()
+      }, seed.routeId);
+    });
+
+    // 2. Load any saved routeProfiles from cfg.routeProfiles (supports Object map or Array)
+    const hadSavedProfiles = Boolean(cfg.routeProfiles && (
+      Array.isArray(cfg.routeProfiles) ? cfg.routeProfiles.length > 0 : Object.keys(cfg.routeProfiles).length > 0
+    ));
+    if (Array.isArray(cfg.routeProfiles)) {
+      cfg.routeProfiles.forEach((rp) => {
+        if (rp && rp.routeId) {
+          profilesMap[String(rp.routeId)] = normalizeRouteProfileObject(rp, rp.routeId);
+        }
+      });
+    } else if (cfg.routeProfiles && typeof cfg.routeProfiles === 'object') {
+      Object.keys(cfg.routeProfiles).forEach((k) => {
+        const rp = cfg.routeProfiles[k];
+        if (rp && typeof rp === 'object') {
+          const rid = String(rp.routeId || k).trim();
+          profilesMap[rid] = normalizeRouteProfileObject(rp, rid);
+        }
+      });
     }
 
-    return out;
+    let activeRouteId = String(cfg.activeRouteId || '').trim();
+    if (!activeRouteId || !profilesMap[activeRouteId]) {
+      activeRouteId = profilesMap['334'] ? '334' : 'default';
+    }
+
+    // 3. Synchronize top-level `zones` <-> `routeProfiles[activeRouteId].zones`
+    const hasTopZones = Array.isArray(cfg.zones) && cfg.zones.length > 0;
+    let activeZones;
+    if (opts.loadFromActiveProfile) {
+      activeZones = normalizeZonesArray(profilesMap[activeRouteId].zones);
+    } else if (hasTopZones) {
+      activeZones = normalizeZonesArray(cfg.zones);
+      // Migrate legacy global zones (if routeProfiles didn't exist yet) or sync active edits into activeRouteId
+      if (!hadSavedProfiles) {
+        const targetMigId = String(cfg.activeRouteId || '334');
+        if (!profilesMap[targetMigId]) {
+          profilesMap[targetMigId] = normalizeRouteProfileObject({ routeId: targetMigId, zones: activeZones }, targetMigId);
+        } else {
+          profilesMap[targetMigId].zones = JSON.parse(JSON.stringify(activeZones));
+        }
+        activeRouteId = targetMigId;
+      } else {
+        profilesMap[activeRouteId].zones = JSON.parse(JSON.stringify(activeZones));
+        profilesMap[activeRouteId].updatedAt = new Date().toISOString();
+      }
+    } else {
+      activeZones = normalizeZonesArray(profilesMap[activeRouteId].zones);
+    }
+
+    profilesMap[activeRouteId].zones = JSON.parse(JSON.stringify(activeZones));
+
+    return {
+      outlierGapThreshold,
+      activeRouteId,
+      routeProfiles: profilesMap,
+      zones: activeZones
+    };
+  }
+
+  function switchActiveRouteProfile(rawCfg, nextRouteId) {
+    const current = ensureZoneConfig(rawCfg);
+    const targetId = String(nextRouteId || '').trim();
+    if (!targetId || !current.routeProfiles[targetId]) {
+      return current;
+    }
+    const nextRaw = Object.assign({}, current, {
+      activeRouteId: targetId,
+      zones: JSON.parse(JSON.stringify(current.routeProfiles[targetId].zones))
+    });
+    return ensureZoneConfig(nextRaw, { loadFromActiveProfile: true });
+  }
+
+  function upsertRouteProfile(rawCfg, profileInput, makeActive) {
+    const current = ensureZoneConfig(rawCfg);
+    const normProf = normalizeRouteProfileObject(profileInput, profileInput && profileInput.routeId);
+    const nextProfiles = Object.assign({}, current.routeProfiles, {
+      [normProf.routeId]: normProf
+    });
+    const nextActiveId = makeActive !== false ? normProf.routeId : current.activeRouteId;
+    return ensureZoneConfig({
+      outlierGapThreshold: current.outlierGapThreshold,
+      activeRouteId: nextActiveId,
+      routeProfiles: nextProfiles,
+      zones: JSON.parse(JSON.stringify(nextProfiles[nextActiveId].zones))
+    }, { loadFromActiveProfile: true });
+  }
+
+  function detectRouteProfileForManifest(packages, filename, rawCfg) {
+    const current = ensureZoneConfig(rawCfg);
+    const list = Array.isArray(packages) ? packages : [];
+    const fname = String(filename || '').trim();
+
+    // 1. Tally explicit route numbers, dominant ZIPs, and dominant City
+    const routeCounts = {};
+    const zipCounts = {};
+    const cityCounts = {};
+
+    list.forEach((p) => {
+      if (!p || typeof p !== 'object') return;
+      const rRaw = String(p.route || '').trim();
+      if (rRaw) {
+        const rm = rRaw.match(/(?:route|rte|rt|r)?[\s\-_#]*(\d{2,4}[A-Z]?)\b/i);
+        const key = rm ? rm[1].toUpperCase() : rRaw.toUpperCase();
+        if (key && key.length <= 10) routeCounts[key] = (routeCounts[key] || 0) + 1;
+      }
+      const z = String(p.zip || '').trim().slice(0, 5);
+      if (/^\d{5}$/.test(z)) {
+        zipCounts[z] = (zipCounts[z] || 0) + 1;
+      }
+      const c = String(p.city || '').trim().toUpperCase();
+      if (c && c.length >= 2) {
+        cityCounts[c] = (cityCounts[c] || 0) + 1;
+      }
+    });
+
+    let explicitRouteId = '';
+    const sortedRoutes = Object.keys(routeCounts).sort((a, b) => routeCounts[b] - routeCounts[a]);
+    if (sortedRoutes.length > 0) {
+      explicitRouteId = sortedRoutes[0];
+    } else if (fname) {
+      const fm = fname.match(/(?:route|rte|rt)[\s\-_#]*(\d{2,4}[A-Z]?)/i) || fname.match(/\b(3\d{2})\b/);
+      if (fm && fm[1]) explicitRouteId = fm[1].toUpperCase();
+    }
+
+    const sortedZips = Object.keys(zipCounts).sort((a, b) => zipCounts[b] - zipCounts[a]);
+    const topZips = sortedZips.slice(0, 3);
+    const primaryZip = topZips[0] || '';
+
+    const sortedCities = Object.keys(cityCounts).sort((a, b) => cityCounts[b] - cityCounts[a]);
+    const rawCity = sortedCities[0] || '';
+    const titleCity = rawCity
+      ? rawCity.toLowerCase().replace(/\b[a-z]/g, ch => ch.toUpperCase())
+      : '';
+
+    const profiles = current.routeProfiles || {};
+
+    // Match 1: Exact routeId match in saved profiles
+    if (explicitRouteId && profiles[explicitRouteId]) {
+      const updatedProf = Object.assign({}, profiles[explicitRouteId]);
+      if (primaryZip && !updatedProf.dominantZips.includes(primaryZip)) {
+        updatedProf.dominantZips = Array.from(new Set([primaryZip].concat(updatedProf.dominantZips)));
+      }
+      const nextCfg = upsertRouteProfile(current, updatedProf, true);
+      return { nextConfig: nextCfg, matchedRouteId: explicitRouteId, createdNew: false };
+    }
+
+    // Match 2: Dominant ZIP match in saved profiles
+    if (primaryZip) {
+      const zipMatchedId = Object.keys(profiles).find(rid => {
+        const dz = profiles[rid] && profiles[rid].dominantZips;
+        return Array.isArray(dz) && dz.includes(primaryZip);
+      });
+      if (zipMatchedId) {
+        return {
+          nextConfig: switchActiveRouteProfile(current, zipMatchedId),
+          matchedRouteId: zipMatchedId,
+          createdNew: false
+        };
+      }
+    }
+
+    // Match 3: Auto-create isolated profile if an explicit new Route ID or distinct ZIP+City was detected
+    if (explicitRouteId || primaryZip) {
+      const newId = explicitRouteId || ('zip_' + primaryZip);
+      const newName = explicitRouteId
+        ? ('Route ' + explicitRouteId + (titleCity ? (' • ' + titleCity) : (primaryZip ? (' • ' + primaryZip) : '')))
+        : ((titleCity ? (titleCity + ' • ') : 'Zone ') + primaryZip);
+      const nextCfg = upsertRouteProfile(current, {
+        routeId: newId,
+        routeName: newName,
+        dominantZips: topZips,
+        zones: JSON.parse(JSON.stringify(DEFAULT_ZONES)),
+        updatedAt: new Date().toISOString()
+      }, true);
+      return { nextConfig: nextCfg, matchedRouteId: newId, createdNew: true };
+    }
+
+    return { nextConfig: current, matchedRouteId: current.activeRouteId, createdNew: false };
   }
 
   function parseSeqNoParts(rawSeq) {
@@ -330,7 +569,9 @@
     const streetToZones = new Map();
     zones.forEach((z) => {
       if (!z || !z.id) return;
-      const streets = Array.isArray(z.streets) ? z.streets : [];
+      const streets = (z.rules && Array.isArray(z.rules.streets) && z.rules.streets.length)
+        ? z.rules.streets
+        : (Array.isArray(z.streets) ? z.streets : []);
       streets.forEach((st, idx) => {
         const norm = normalizeStreetAddress(st).normalizedStreet || String(st).toUpperCase().trim();
         if (!norm) return;
@@ -338,6 +579,23 @@
         streetToZones.get(norm).push({ zone: z, index: idx });
       });
     });
+
+    function findZoneByStopRangeRule(baseStop) {
+      if (!Number.isFinite(baseStop)) return null;
+      for (let i = 0; i < zones.length; i++) {
+        const z = zones[i];
+        const ranges = (z && z.rules && Array.isArray(z.rules.stopRanges))
+          ? z.rules.stopRanges
+          : (Array.isArray(z && z.stopRanges) ? z.stopRanges : []);
+        for (let j = 0; j < ranges.length; j++) {
+          const r = ranges[j];
+          if (r && Number.isFinite(r.start) && Number.isFinite(r.end) && baseStop >= r.start && baseStop <= r.end) {
+            return z;
+          }
+        }
+      }
+      return null;
+    }
 
     list.forEach((pkg, idx) => {
       const addrForParse = pkg.addressLine1 || pkg.primaryAddr || pkg.address || '';
@@ -370,9 +628,14 @@
         ? pkg.baseStopNum
         : (999999 + (pkg.origIndex || 0));
 
-      const streetMatches = streetToZones.get(pkg.normalizedStreet) || [];
+      const streetMatches = pkg.normalizedStreet ? (streetToZones.get(pkg.normalizedStreet) || []) : [];
+      const rangeZone = streetMatches.length === 0 ? findZoneByStopRangeRule(pkg.baseStopNum) : null;
+
       if (streetMatches.length >= 1) {
         pkg.assignedZoneId = streetMatches[0].zone.id;
+        pkg.assignedViaRemainder = false;
+      } else if (rangeZone) {
+        pkg.assignedZoneId = rangeZone.id;
         pkg.assignedViaRemainder = false;
       } else if (remainderZone) {
         pkg.assignedZoneId = remainderZone.id;
@@ -576,8 +839,14 @@
       }
 
       pkg.effectiveOrderKey = naturalKey;
+      const decRangeZone = findZoneByStopRangeRule(pkg.baseStopNum);
 
-      if (remainderZone) {
+      if (decRangeZone) {
+        pkg.assignedZoneId = decRangeZone.id;
+        pkg.assignedViaRemainder = false;
+        pkg.slotBadge = pkg.slotAnchorSeq ? ('Slotted → #' + pkg.slotAnchorSeq) : '';
+        pkg.slotType = pkg.slotAnchorSeq ? 'same_street' : 'stop_range';
+      } else if (remainderZone) {
         pkg.assignedZoneId = remainderZone.id;
         pkg.assignedViaRemainder = true;
         pkg.slotBadge = pkg.slotAnchorSeq ? ('Slotted → #' + pkg.slotAnchorSeq) : '';
@@ -590,7 +859,71 @@
       }
     });
 
+    // Strict Zero-Silent-Drops Invariant Guard: every package MUST map to an active zone id or 'unassigned' (Unzoned)
+    const validZoneIds = new Set(zones.map(z => z.id));
+    list.forEach((pkg) => {
+      if (!pkg.assignedZoneId || !validZoneIds.has(pkg.assignedZoneId)) {
+        pkg.assignedZoneId = 'unassigned';
+        pkg.assignedViaRemainder = false;
+      }
+    });
+
     return list;
+  }
+
+  function computeRouteZoneBreakdown(packages, zoneConfig, options) {
+    const list = Array.isArray(packages) ? packages : [];
+    const cfg = ensureZoneConfig(zoneConfig);
+    computeSpatialSlotting(list, cfg, options);
+
+    const bucketMap = new Map();
+    cfg.zones.forEach((z) => {
+      bucketMap.set(z.id, {
+        id: z.id,
+        label: z.label || z.name,
+        name: z.name || z.label,
+        shortLabel: z.shortLabel,
+        color: z.color,
+        driverName: z.driverName || '',
+        count: 0,
+        packages: []
+      });
+    });
+
+    const unzonedPackages = [];
+    list.forEach((pkg) => {
+      const zid = pkg && pkg.assignedZoneId;
+      if (zid && bucketMap.has(zid)) {
+        const b = bucketMap.get(zid);
+        b.packages.push(pkg);
+        b.count += 1;
+      } else {
+        if (pkg) pkg.assignedZoneId = 'unassigned';
+        unzonedPackages.push(pkg);
+      }
+    });
+
+    const zoneBuckets = Array.from(bucketMap.values());
+    const sumZones = zoneBuckets.reduce((acc, b) => acc + b.count, 0);
+    const unzonedCount = unzonedPackages.length;
+    const totalCount = list.length;
+
+    return {
+      routeId: cfg.activeRouteId,
+      routeProfile: (cfg.routeProfiles && cfg.routeProfiles[cfg.activeRouteId]) || null,
+      zones: zoneBuckets,
+      unzoned: {
+        id: 'unassigned',
+        label: 'Unzoned',
+        name: 'Unzoned',
+        count: unzonedCount,
+        packages: unzonedPackages
+      },
+      sumZones,
+      unzonedCount,
+      totalCount,
+      invariantHolds: (sumZones + unzonedCount) === totalCount
+    };
   }
 
   /* ------------------------------------------------------------------------
@@ -1333,6 +1666,7 @@
 
   return {
     DEFAULT_ZONES,
+    SEED_ROUTE_PROFILES,
     SUFFIX_MAP,
     SCANNER_FORMAT_PROFILES,
     normalizeScannerFormatMode,
@@ -1343,6 +1677,10 @@
     getCarrierDisplayName,
     isValidCarrierScan,
     ensureZoneConfig,
+    switchActiveRouteProfile,
+    upsertRouteProfile,
+    detectRouteProfileForManifest,
+    computeRouteZoneBreakdown,
     normalizeStreetAddress,
     parseSeqNoParts,
     computeSpatialSlotting,

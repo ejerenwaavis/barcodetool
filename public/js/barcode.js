@@ -1513,8 +1513,8 @@ function classifyLastEvent(rawEvent) {
 
 function isPkgLocallyScanned(pkg) {
   if (!pkg) return false;
-  if (pkg.localScanned === true) return true;
-  if (pkg.localScanned === false) return false;
+  if (pkg.scannedLocally === true || pkg.localScanned === true) return true;
+  if (pkg.localScanned === false && pkg.scannedLocally !== true) return false;
   return pkg.status === 'prescanned';
 }
 
@@ -1531,16 +1531,25 @@ function getPkgCarrierClass(pkg) {
 }
 
 function isPkgCarrierScannedOrLoaded(pkg) {
+  if (!pkg) return false;
+  if (pkg.scannedOnMainApp === true) return true;
   return getPkgCarrierClass(pkg) !== 'blank';
+}
+
+function computeLocalOnlyDeltaPackages(pkgs) {
+  const list = Array.isArray(pkgs) ? pkgs : [];
+  return list.filter(p => isPkgLocallyScanned(p) && !isPkgCarrierScannedOrLoaded(p));
 }
 
 function normalizePkgProvenance(pkg) {
   if (!pkg) return pkg;
-  if (pkg.localScanned === undefined) {
+  if (pkg.localScanned === undefined && pkg.scannedLocally === undefined) {
     pkg.localScanned = pkg.status === 'prescanned';
   } else {
-    pkg.localScanned = Boolean(pkg.localScanned);
+    pkg.localScanned = Boolean(pkg.localScanned || pkg.scannedLocally);
   }
+  pkg.scannedLocally = pkg.localScanned;
+
   if (pkg.localScanned) {
     if (!pkg.localScannedAt) {
       pkg.localScannedAt = pkg.scannedAt ? new Date(pkg.scannedAt).toISOString() : new Date().toISOString();
@@ -1573,6 +1582,8 @@ function normalizePkgProvenance(pkg) {
   if (pkg.rawLastEventTime === undefined || pkg.rawLastEventTime === null) {
     pkg.rawLastEventTime = pkg.carrierEventTime;
   }
+
+  pkg.scannedOnMainApp = Boolean(pkg.scannedOnMainApp === true || classifyLastEvent(pkg.carrierStatus) !== 'blank');
   return pkg;
 }
 
@@ -3123,6 +3134,8 @@ function processRawManifestRows(rows, filename, fileFormat, customDriverName, cu
         routeShortCode: routeObj.shortCode,
         routeColor: routeObj.color,
         localScanned: Boolean(preservedLocal),
+        scannedLocally: Boolean(preservedLocal),
+        scannedOnMainApp: Boolean(classifyLastEvent(rawLastEvent) !== 'blank'),
         localScannedAt: preservedLocal ? preservedLocal.localScannedAt : '',
         status: preservedLocal ? 'prescanned' : 'pending',
         scannedAt: preservedLocal ? preservedLocal.scannedAt : null,
@@ -3180,6 +3193,12 @@ function processRawManifestRows(rows, filename, fileFormat, customDriverName, cu
     preMergeCheckpointSession = null;
     idbSetKV('pre_merge_checkpoint', null);
     $('#rtUndoLastMergeItem').addClass('d-none');
+  }
+  if (typeof autoDetectAndActivateManifestRouteProfile === 'function') {
+    autoDetectAndActivateManifestRouteProfile(preloadSession.packages, filename, isRefreshWave);
+  }
+  if (isRefreshWave) {
+    preloadSession.lastOnTracSyncAt = Date.now();
   }
   applySpatialSlottingToSession();
   savePreloadSession();
@@ -4217,6 +4236,8 @@ function computeManifestMergePlan(existingPackages, incomingPackages, filename) 
       }
       cloned.carrierStatus = newEvent;
       cloned.rawLastEvent = newEvent;
+      cloned.scannedOnMainApp = Boolean(classifyLastEvent(newEvent) !== 'blank' || inc.scannedOnMainApp === true);
+      cloned.scannedLocally = Boolean(cloned.localScanned || cloned.scannedLocally);
 
       if (newEventTime) {
         cloned.carrierEventTime = newEventTime;
@@ -4268,6 +4289,8 @@ function computeManifestMergePlan(existingPackages, incomingPackages, filename) 
         rawLastEvent: incomingCarrierEvent,
         rawLastEventTime: incomingCarrierTime,
         localScanned: false,
+        scannedLocally: false,
+        scannedOnMainApp: Boolean(classifyLastEvent(incomingCarrierEvent) !== 'blank' || inc.scannedOnMainApp === true),
         localScannedAt: '',
         status: 'pending',
         scannedAt: null,
@@ -4425,6 +4448,10 @@ async function commitManifestMerge() {
   pendingMergePlan = null;
   closeBottomSheet('mergePreviewSheet');
 
+  preloadSession.lastOnTracSyncAt = Date.now();
+  if (typeof autoDetectAndActivateManifestRouteProfile === 'function') {
+    autoDetectAndActivateManifestRouteProfile(preloadSession.packages, preloadSession.filename, true);
+  }
   applySpatialSlottingToSession();
   savePreloadSession();
   renderPreloadSessionUI();
@@ -7668,6 +7695,9 @@ function activateOutageAsLiveManifest() {
     active: true
   };
 
+  if (typeof autoDetectAndActivateManifestRouteProfile === 'function') {
+    autoDetectAndActivateManifestRouteProfile(preloadSession.packages, preloadSession.filename, false);
+  }
   applySpatialSlottingToSession();
   savePreloadSession();
   renderPreloadSessionUI();
@@ -9237,6 +9267,9 @@ function renderRzDriverAssignmentCards() {
 }
 
 function renderAllRzWorkspaceSections() {
+  if (typeof populateRzRouteProfileSelect === 'function') {
+    populateRzRouteProfileSelect();
+  }
   populateRzZoneDropdowns();
   renderRzBuilderPane();
   renderRzZoneMemoryCards();
@@ -9437,6 +9470,726 @@ function confirmAssignStreetToZone(zoneId) {
     if (inst) inst.hide();
   }
 }
+
+/* ==========================================================================
+   Route-Scoped Zone Profiles & 3-Step Linear Export Carousel Controller
+   ========================================================================== */
+
+let exportCarouselState = {
+  slide: 1,
+  maxReachedSlide: 1,
+  selectedZoneIds: new Set(),
+  hasInitializedZoneSelection: false,
+  inverseSplit: false,
+  bulkScope: 'all', // 'all' | 'delta'
+  csvFormat: 'circuit', // 'circuit' | 'roadwarrior'
+  bulkTaskCompleted: false,
+  csvCompleted: false,
+  lastMergeSummary: null,
+  isOpen: false,
+  returnedToBulkTask: false
+};
+
+function getSortedRouteProfilesList() {
+  ensureActiveZoneConfig(false);
+  const map = (preloadZoneConfig && preloadZoneConfig.routeProfiles) || {};
+  return Object.values(map).sort((a, b) => {
+    if (a.routeId === 'default') return 1;
+    if (b.routeId === 'default') return -1;
+    return String(a.routeId).localeCompare(String(b.routeId), undefined, { numeric: true });
+  });
+}
+
+function getActiveRouteProfileObj() {
+  ensureActiveZoneConfig(false);
+  const activeId = (preloadZoneConfig && preloadZoneConfig.activeRouteId) || '334';
+  const map = (preloadZoneConfig && preloadZoneConfig.routeProfiles) || {};
+  return map[activeId] || getSortedRouteProfilesList()[0] || {
+    routeId: activeId,
+    routeName: 'Route ' + activeId,
+    dominantZips: [],
+    zones: preloadZoneConfig.zones || []
+  };
+}
+
+function autoDetectAndActivateManifestRouteProfile(packages, filename, isRefreshWave) {
+  if (typeof StreetNormalizer === 'undefined' || !StreetNormalizer.detectRouteProfileForManifest) return null;
+  ensureActiveZoneConfig(false);
+  const res = StreetNormalizer.detectRouteProfileForManifest(packages, filename, preloadZoneConfig);
+  if (!res || !res.nextConfig) return null;
+  preloadZoneConfig = res.nextConfig;
+  if (preloadSession) {
+    preloadSession.activeRouteId = res.matchedRouteId || preloadZoneConfig.activeRouteId;
+  }
+  persistUserPrefs();
+  if (!isRefreshWave && res.createdNew) {
+    const pObj = getActiveRouteProfileObj();
+    showToast('Created Route Profile: ' + pObj.routeName, 'ok');
+  }
+  return res;
+}
+
+function populateRzRouteProfileSelect() {
+  const sel = $('#rzActiveRouteProfileSelect');
+  if (!sel.length) return;
+  const profiles = getSortedRouteProfilesList();
+  const activeId = (preloadZoneConfig && preloadZoneConfig.activeRouteId) || '334';
+  sel.html(profiles.map(p =>
+    '<option value="' + escapeHtml(p.routeId) + '">' + escapeHtml(p.routeName) + '</option>'
+  ).join(''));
+  sel.val(activeId);
+}
+
+function onRzRouteProfileChange(nextRouteId) {
+  if (!nextRouteId || typeof StreetNormalizer === 'undefined' || !StreetNormalizer.switchActiveRouteProfile) return;
+  const nextCfg = StreetNormalizer.switchActiveRouteProfile(preloadZoneConfig, nextRouteId);
+  if (preloadSession) {
+    preloadSession.activeRouteId = nextCfg.activeRouteId;
+  }
+  const prof = nextCfg.routeProfiles && nextCfg.routeProfiles[nextCfg.activeRouteId];
+  commitZoneConfigUpdate(nextCfg, 'Loaded ' + (prof ? prof.routeName : ('Route ' + nextRouteId)));
+}
+
+function promptNewRouteProfileInWorkspace() {
+  const rawId = (window.prompt('Enter Route ID (e.g. 338):') || '').trim();
+  if (!rawId) return;
+  const rawName = (window.prompt('Enter Route Name (e.g. Route ' + rawId + ' • Duluth):', 'Route ' + rawId) || '').trim();
+  const rawZips = (window.prompt('Optional dominant ZIP code(s), comma-separated:', '') || '').trim();
+  const zips = rawZips.split(',').map(z => z.trim().slice(0, 5)).filter(z => /^\d{5}$/.test(z));
+  createAndActivateRouteProfile(rawId, rawName || ('Route ' + rawId), zips);
+}
+
+function createAndActivateRouteProfile(routeId, routeName, dominantZips) {
+  if (typeof StreetNormalizer === 'undefined' || !StreetNormalizer.upsertRouteProfile) return;
+  const cleanId = String(routeId || '').trim().replace(/[^A-Za-z0-9_-]/g, '');
+  if (!cleanId) {
+    showToast('Enter a valid Route ID', 'warn');
+    return;
+  }
+  const nextCfg = StreetNormalizer.upsertRouteProfile(preloadZoneConfig, {
+    routeId: cleanId,
+    routeName: String(routeName || ('Route ' + cleanId)).trim(),
+    dominantZips: Array.isArray(dominantZips) ? dominantZips : [],
+    zones: JSON.parse(JSON.stringify(StreetNormalizer.DEFAULT_ZONES)),
+    updatedAt: new Date().toISOString()
+  }, true);
+
+  if (preloadSession) {
+    preloadSession.activeRouteId = nextCfg.activeRouteId;
+  }
+  exportCarouselState.hasInitializedZoneSelection = false;
+  exportCarouselState.bulkTaskCompleted = false;
+  exportCarouselState.csvCompleted = false;
+
+  commitZoneConfigUpdate(nextCfg, 'Created & loaded ' + (routeName || ('Route ' + cleanId)));
+  if (exportCarouselState.isOpen) {
+    renderExportCarouselAll();
+  }
+}
+
+function exportRawWarehouseBackupXlsx() {
+  if (!preloadSession || !Array.isArray(preloadSession.packages) || !preloadSession.packages.length) {
+    showToast('No active manifest loaded', 'warn');
+    return;
+  }
+  exportAuditedXlsx(preloadSession.packages);
+}
+
+function openExportCarousel(startSlide) {
+  if (!preloadSession || !Array.isArray(preloadSession.packages) || !preloadSession.packages.length) {
+    showToast('No active manifest loaded', 'warn');
+    return;
+  }
+
+  ensureActiveZoneConfig(false);
+  applySpatialSlottingToSession();
+
+  const targetSlide = [1, 2, 3].includes(Number(startSlide)) ? Number(startSlide) : 1;
+  exportCarouselState.isOpen = true;
+  exportCarouselState.returnedToBulkTask = false;
+  exportCarouselState.slide = targetSlide;
+  exportCarouselState.maxReachedSlide = Math.max(exportCarouselState.maxReachedSlide || 1, targetSlide);
+
+  // Initialize Slide 2 zone selection cleanly on first open if empty
+  if (!exportCarouselState.hasInitializedZoneSelection) {
+    const breakdown = computeCarouselRouteBreakdown();
+    const initialZones = new Set();
+    breakdown.zones.forEach(z => {
+      if (z.count > 0) initialZones.add(z.id);
+    });
+    if (breakdown.unzonedCount > 0) {
+      initialZones.add('unassigned');
+    }
+    if (!initialZones.size && breakdown.zones.length) {
+      breakdown.zones.forEach(z => initialZones.add(z.id));
+    }
+    exportCarouselState.selectedZoneIds = initialZones;
+    exportCarouselState.inverseSplit = false;
+    exportCarouselState.hasInitializedZoneSelection = true;
+  }
+
+  renderExportCarouselAll();
+  openBottomSheet('exportCarouselSheet');
+
+  const sheetEl = document.getElementById('exportCarouselSheet');
+  if (sheetEl && !sheetEl.dataset.ecHiddenBound) {
+    sheetEl.dataset.ecHiddenBound = 'true';
+    sheetEl.addEventListener('hidden.bs.offcanvas', function () {
+      if (!exportCarouselState.returnedToBulkTask) {
+        exportCarouselState.isOpen = false;
+      }
+    });
+  }
+}
+
+function onExportStepIndicatorClick(slideNum) {
+  const target = Number(slideNum);
+  if (![1, 2, 3].includes(target)) return;
+  if (target <= exportCarouselState.maxReachedSlide || target <= exportCarouselState.slide) {
+    if (target === 3) {
+      const selInfo = computeCarouselSelectionResult();
+      if (selInfo.selectedCount === 0) {
+        showToast('Select at least 1 package on Step 2 first', 'warn');
+        return;
+      }
+    }
+    goToExportCarouselSlide(target);
+  }
+}
+
+function goToExportCarouselSlide(slideNum) {
+  const next = Number(slideNum);
+  if (![1, 2, 3].includes(next)) return;
+  if (next === 3) {
+    const selInfo = computeCarouselSelectionResult();
+    if (selInfo.selectedCount === 0) {
+      showToast('Select at least 1 package to continue to export', 'warn');
+      return;
+    }
+  }
+  exportCarouselState.slide = next;
+  if (next > exportCarouselState.maxReachedSlide) {
+    exportCarouselState.maxReachedSlide = next;
+  }
+  renderExportCarouselAll();
+}
+
+function computeCarouselRouteBreakdown() {
+  ensureActiveZoneConfig(false);
+  const pkgs = (preloadSession && Array.isArray(preloadSession.packages)) ? preloadSession.packages : [];
+  if (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.computeRouteZoneBreakdown) {
+    return StreetNormalizer.computeRouteZoneBreakdown(pkgs, preloadZoneConfig, {
+      outlierGapThreshold: (preloadZoneConfig && preloadZoneConfig.outlierGapThreshold) || 15,
+      remainderZoneId: getActiveRemainderZoneId()
+    });
+  }
+  return {
+    routeId: preloadZoneConfig.activeRouteId || 'default',
+    zones: (preloadZoneConfig.zones || []).map(z => ({ id: z.id, label: z.name, name: z.name, count: 0, packages: [] })),
+    unzoned: { id: 'unassigned', label: 'Unzoned', name: 'Unzoned', count: pkgs.length, packages: pkgs },
+    sumZones: 0,
+    unzonedCount: pkgs.length,
+    totalCount: pkgs.length,
+    invariantHolds: true
+  };
+}
+
+function computeCarouselSelectionResult() {
+  const breakdown = computeCarouselRouteBreakdown();
+  const pkgs = (preloadSession && Array.isArray(preloadSession.packages)) ? preloadSession.packages : [];
+  const selectedIds = exportCarouselState.selectedZoneIds;
+
+  const baseIncluded = pkgs.filter(p => selectedIds.has(p.assignedZoneId || 'unassigned'));
+  const finalPackages = exportCarouselState.inverseSplit
+    ? pkgs.filter(p => !selectedIds.has(p.assignedZoneId || 'unassigned'))
+    : baseIncluded;
+
+  const sortedSelected = sortPackagesBySequenceNumeric(finalPackages);
+  const localOnlyDelta = computeLocalOnlyDeltaPackages(sortedSelected);
+
+  return {
+    breakdown,
+    totalCount: pkgs.length,
+    selectedCount: sortedSelected.length,
+    selectedPackages: sortedSelected,
+    localOnlyDelta
+  };
+}
+
+function renderExportCarouselStepper() {
+  const s = exportCarouselState.slide;
+  const maxS = exportCarouselState.maxReachedSlide;
+  for (let i = 1; i <= 3; i++) {
+    const btn = $('#ecStepBtn' + i);
+    const num = $('#ecStepNum' + i);
+    const isCompleted = i < s || (i === 3 && exportCarouselState.bulkTaskCompleted && exportCarouselState.csvCompleted);
+    const isActive = i === s;
+    const isLocked = i > maxS && i > s;
+
+    btn.toggleClass('is-active', isActive)
+       .toggleClass('is-completed', !isActive && isCompleted)
+       .toggleClass('is-locked', isLocked);
+    btn.prop('disabled', isLocked);
+
+    if (!isActive && isCompleted) {
+      num.html('<i class="bi bi-check-lg"></i>');
+    } else {
+      num.text(String(i));
+    }
+  }
+  $('#ecStepConn1').toggleClass('is-completed', s > 1);
+  $('#ecStepConn2').toggleClass('is-completed', s > 2);
+
+  $('.ec-slide').hide().removeClass('is-visible');
+  $('#ecSlide' + s).show().addClass('is-visible');
+
+  if (s === 1) {
+    $('#ecCarouselFooter').hide();
+    $('#ecFooterSlide2').hide();
+    $('#ecFooterSlide3').hide();
+  } else if (s === 2) {
+    $('#ecCarouselFooter').show();
+    $('#ecFooterSlide2').show();
+    $('#ecFooterSlide3').hide();
+  } else {
+    $('#ecCarouselFooter').show();
+    $('#ecFooterSlide2').hide();
+    $('#ecFooterSlide3').show();
+  }
+}
+
+function renderExportCarouselSlide1() {
+  const pkgs = (preloadSession && Array.isArray(preloadSession.packages)) ? preloadSession.packages : [];
+  const mainAppCount = pkgs.filter(p => isPkgCarrierScannedOrLoaded(p)).length;
+  const localCount = pkgs.filter(p => isPkgLocallyScanned(p)).length;
+  const deltaList = computeLocalOnlyDeltaPackages(pkgs);
+
+  const syncedAt = preloadSession && preloadSession.lastOnTracSyncAt;
+  const pill = $('#ecSyncStatusPill');
+  if (syncedAt) {
+    const dt = new Date(syncedAt);
+    const minsAgo = Math.max(0, Math.round((Date.now() - dt.getTime()) / 60000));
+    const agoTxt = minsAgo === 0 ? 'just now' : (minsAgo + ' min' + (minsAgo === 1 ? '' : 's') + ' ago');
+    pill.text('Synced • ' + pkgs.length + ' Total').addClass('is-synced');
+    $('#ecSyncTimestampText').text('Updated ' + agoTxt + ' (' + dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ')');
+    $('#ecSlide1SkipOrNextBtn').text('Continue to Zones →');
+  } else {
+    pill.text('Not Synced • ' + pkgs.length + ' Total').removeClass('is-synced');
+    $('#ecSyncTimestampText').text('No OnTrac refresh yet');
+    $('#ecSlide1SkipOrNextBtn').text('Skip / Already Synced →');
+  }
+
+  $('#ecSyncFilenameText').text((preloadSession && preloadSession.filename) || 'Active Manifest');
+  $('#ecCountMainApp').text(mainAppCount);
+  $('#ecCountLocal').text(localCount);
+  $('#ecCountLocalDelta').text(deltaList.length);
+
+  const banner = $('#ecMergeFeedbackBanner');
+  if (exportCarouselState.lastMergeSummary) {
+    banner.text(exportCarouselState.lastMergeSummary).removeClass('d-none');
+  } else {
+    banner.addClass('d-none');
+  }
+}
+
+function populateCarouselRouteProfileSelect() {
+  const sel = $('#ecRouteProfileSelect');
+  if (!sel.length) return;
+  const profiles = getSortedRouteProfilesList();
+  const activeId = (preloadZoneConfig && preloadZoneConfig.activeRouteId) || '334';
+  sel.html(profiles.map(p =>
+    '<option value="' + escapeHtml(p.routeId) + '">' + escapeHtml(p.routeName) + '</option>'
+  ).join(''));
+  sel.val(activeId);
+}
+
+function renderExportCarouselSlide2() {
+  populateCarouselRouteProfileSelect();
+  const selRes = computeCarouselSelectionResult();
+  const { breakdown, totalCount, selectedCount } = selRes;
+
+  $('#ecInvariantSummary').text((breakdown.sumZones + breakdown.unzonedCount) + ' / ' + totalCount + ' accounted');
+
+  const pillsHtml = [];
+  breakdown.zones.forEach(z => {
+    const isSel = exportCarouselState.selectedZoneIds.has(z.id);
+    const activeEffective = exportCarouselState.inverseSplit ? !isSel : isSel;
+    pillsHtml.push(
+      '<button type="button" class="ec-zone-pill ' + (isSel ? 'is-selected' : '') + '" onclick="toggleCarouselZonePill(\'' + z.id + '\')" aria-pressed="' + activeEffective + '">' +
+        (isSel ? '<i class="bi bi-check-lg"></i>' : '') +
+        '<span>' + escapeHtml(z.label || z.name) + ' (' + z.count + ')</span>' +
+      '</button>'
+    );
+  });
+
+  if (breakdown.unzonedCount > 0) {
+    const isUnzSel = exportCarouselState.selectedZoneIds.has('unassigned');
+    pillsHtml.push(
+      '<button type="button" class="ec-zone-pill is-unzoned ' + (isUnzSel ? 'is-selected' : '') + '" onclick="toggleCarouselZonePill(\'unassigned\')">' +
+        '<i class="bi bi-exclamation-triangle-fill"></i>' +
+        '<span>Unzoned (' + breakdown.unzonedCount + ')</span>' +
+      '</button>'
+    );
+    $('#ecUnzonedWarningText').text(breakdown.unzonedCount + ' unmatched stop' + (breakdown.unzonedCount === 1 ? '' : 's') + ' placed in Unzoned — zero packages dropped.');
+    $('#ecUnzonedWarningBox').removeClass('d-none');
+  } else {
+    $('#ecUnzonedWarningBox').addClass('d-none');
+  }
+
+  $('#ecZonePillsContainer').html(pillsHtml.join(''));
+  $('#ecInverseSplitToggle').prop('checked', Boolean(exportCarouselState.inverseSplit));
+  $('#ecSelectedCountNum').text(selectedCount);
+  $('#ecTotalCountNum').text(totalCount);
+  $('#ecContinueToSlide3Btn').prop('disabled', selectedCount === 0);
+}
+
+function renderExportCarouselSlide3() {
+  const selRes = computeCarouselSelectionResult();
+  const { selectedCount, localOnlyDelta } = selRes;
+
+  $('#ecSlide3PkgCount').text(selectedCount);
+  $('#ecCsvStopCountInline').text(selectedCount);
+  $('#ecBulkScopeAllCount').text(selectedCount);
+  $('#ecBulkScopeDeltaCount').text(localOnlyDelta.length);
+
+  const selectedNames = Array.from(exportCarouselState.selectedZoneIds).map(id => {
+    if (id === 'unassigned') return 'Unzoned';
+    const z = (preloadZoneConfig.zones || []).find(item => item.id === id);
+    return z ? (z.label || z.name) : id;
+  });
+  const splitLbl = exportCarouselState.inverseSplit
+    ? ('Inverse of ' + (selectedNames.join(', ') || 'None'))
+    : (selectedNames.join(', ') || 'None');
+  $('#ecSlide3SplitSummary').text(splitLbl);
+
+  $('#ecBulkScopeAllBtn').toggleClass('active', exportCarouselState.bulkScope === 'all');
+  $('#ecBulkScopeDeltaBtn').toggleClass('active', exportCarouselState.bulkScope === 'delta');
+  $('#ecCsvFmtCircuitBtn').toggleClass('active', exportCarouselState.csvFormat === 'circuit');
+  $('#ecCsvFmtRwBtn').toggleClass('active', exportCarouselState.csvFormat === 'roadwarrior');
+
+  const bulkDone = Boolean(exportCarouselState.bulkTaskCompleted);
+  $('#ecChecklistCardBulk').toggleClass('is-done', bulkDone);
+  $('#ecBulkCheckBadge').toggleClass('is-done', bulkDone).text(bulkDone ? '[✓] Completed' : '[ ] Pending');
+
+  const csvDone = Boolean(exportCarouselState.csvCompleted);
+  $('#ecChecklistCardCsv').toggleClass('is-done', csvDone);
+  $('#ecCsvCheckBadge').toggleClass('is-done', csvDone).text(csvDone ? '[✓] Completed' : '[ ] Pending');
+}
+
+function renderExportCarouselAll() {
+  const prof = getActiveRouteProfileObj();
+  $('#ecHeaderRouteBadge').text(prof.routeName || ('Route ' + prof.routeId));
+  renderExportCarouselStepper();
+  renderExportCarouselSlide1();
+  renderExportCarouselSlide2();
+  renderExportCarouselSlide3();
+}
+
+function onCarouselRouteProfileChange(nextRouteId) {
+  if (!nextRouteId || typeof StreetNormalizer === 'undefined' || !StreetNormalizer.switchActiveRouteProfile) return;
+  const nextCfg = StreetNormalizer.switchActiveRouteProfile(preloadZoneConfig, nextRouteId);
+  if (preloadSession) {
+    preloadSession.activeRouteId = nextCfg.activeRouteId;
+  }
+  exportCarouselState.bulkTaskCompleted = false;
+  exportCarouselState.csvCompleted = false;
+
+  commitZoneConfigUpdate(nextCfg, 'Switched to ' + ((nextCfg.routeProfiles[nextCfg.activeRouteId] || {}).routeName || nextRouteId));
+
+  // Re-sync selected pills to valid IDs in the newly loaded route profile
+  const breakdown = computeCarouselRouteBreakdown();
+  const validSet = new Set(breakdown.zones.map(z => z.id));
+  validSet.add('unassigned');
+  const nextSelected = new Set();
+  exportCarouselState.selectedZoneIds.forEach(id => {
+    if (validSet.has(id)) nextSelected.add(id);
+  });
+  if (!nextSelected.size) {
+    breakdown.zones.forEach(z => { if (z.count > 0) nextSelected.add(z.id); });
+    if (breakdown.unzonedCount > 0) nextSelected.add('unassigned');
+  }
+  exportCarouselState.selectedZoneIds = nextSelected;
+  renderExportCarouselAll();
+}
+
+function toggleEcNewRouteForm() {
+  $('#ecNewRouteForm').toggleClass('d-none');
+}
+
+function createRouteProfileFromCarousel() {
+  const id = ($('#ecNewRouteIdInput').val() || '').trim();
+  const name = ($('#ecNewRouteNameInput').val() || '').trim();
+  const rawZips = ($('#ecNewRouteZipsInput').val() || '').trim();
+  if (!id) {
+    showToast('Enter a Route ID (e.g. 338)', 'warn');
+    return;
+  }
+  const zips = rawZips.split(',').map(z => z.trim().slice(0, 5)).filter(z => /^\d{5}$/.test(z));
+  createAndActivateRouteProfile(id, name || ('Route ' + id), zips);
+  $('#ecNewRouteIdInput').val('');
+  $('#ecNewRouteNameInput').val('');
+  $('#ecNewRouteZipsInput').val('');
+  $('#ecNewRouteForm').addClass('d-none');
+}
+
+function openZonesWorkspaceFromCarousel() {
+  closeBottomSheet('exportCarouselSheet');
+  openRouteZonesWorkspace();
+}
+
+function toggleCarouselZonePill(zoneId) {
+  if (exportCarouselState.selectedZoneIds.has(zoneId)) {
+    exportCarouselState.selectedZoneIds.delete(zoneId);
+  } else {
+    exportCarouselState.selectedZoneIds.add(zoneId);
+  }
+  exportCarouselState.bulkTaskCompleted = false;
+  exportCarouselState.csvCompleted = false;
+  renderExportCarouselSlide2();
+  renderExportCarouselSlide3();
+}
+
+function onCarouselInverseSplitToggle(checked) {
+  exportCarouselState.inverseSplit = Boolean(checked);
+  exportCarouselState.bulkTaskCompleted = false;
+  exportCarouselState.csvCompleted = false;
+  renderExportCarouselSlide2();
+  renderExportCarouselSlide3();
+}
+
+function setCarouselBulkScope(scope) {
+  exportCarouselState.bulkScope = scope === 'delta' ? 'delta' : 'all';
+  renderExportCarouselSlide3();
+}
+
+function setCarouselCsvFormat(fmt) {
+  exportCarouselState.csvFormat = fmt === 'roadwarrior' ? 'roadwarrior' : 'circuit';
+  renderExportCarouselSlide3();
+}
+
+function triggerExportCarouselFilePicker() {
+  const el = document.getElementById('ecOnTracSyncFileInput');
+  if (el) el.click();
+}
+
+async function handleExportCarouselManifestUpload(file) {
+  if (!file || !preloadSession) return;
+  const name = file.name || 'ontrac_manifest.csv';
+  const lower = name.toLowerCase();
+  showToast('Syncing ' + name + ' (non-destructive)...', '');
+
+  let rows = [];
+  try {
+    if (lower.endsWith('.zip') && typeof JSZip !== 'undefined') {
+      const zip = await JSZip.loadAsync(file);
+      const entries = [];
+      zip.forEach((relPath, entry) => {
+        if (!entry.dir && !relPath.startsWith('__MACOSX/')) {
+          const lr = relPath.toLowerCase();
+          if (lr.endsWith('.csv') || lr.endsWith('.tsv') || lr.endsWith('.txt') || lr.endsWith('.xlsx') || lr.endsWith('.xls')) {
+            entries.push({ path: relPath, entry });
+          }
+        }
+      });
+      for (const item of entries) {
+        const il = item.path.toLowerCase();
+        if (il.endsWith('.xlsx') || il.endsWith('.xls')) {
+          const buf = await item.entry.async('arraybuffer');
+          const wb = XLSX.read(new Uint8Array(buf), { type: 'array' });
+          rows = rows.concat(extractRowsFromWorkbook(wb));
+        } else {
+          const txt = await item.entry.async('string');
+          const parsed = Papa.parse(txt.trim(), { header: true, skipEmptyLines: 'greedy' });
+          if (parsed && parsed.data) rows = rows.concat(parsed.data);
+        }
+      }
+    } else if ((lower.endsWith('.xlsx') || lower.endsWith('.xls')) && typeof XLSX !== 'undefined') {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(new Uint8Array(buf), { type: 'array' });
+      rows = extractRowsFromWorkbook(wb);
+    } else {
+      const txt = await file.text();
+      const parsed = Papa.parse(txt.trim(), { header: true, skipEmptyLines: 'greedy' });
+      rows = (parsed && parsed.data) || [];
+    }
+  } catch (err) {
+    showToast('Failed to read manifest: ' + (err.message || err), 'err');
+    return;
+  }
+
+  if (!rows.length) {
+    showToast('No readable rows found in uploaded manifest', 'warn');
+    return;
+  }
+
+  const incomingCandidates = parseRowsToNormalizedCandidatePackages(rows, name);
+  if (!incomingCandidates.length) {
+    showToast('No valid tracking barcodes found in file', 'warn');
+    return;
+  }
+
+  // Save pre-merge safety checkpoint, then merge NON-DESTRUCTIVELY (preserving scannedLocally!)
+  await saveHistoryCheckpoint('Pre-Sync Checkpoint', true);
+  const plan = computeManifestMergePlan(preloadSession.packages, incomingCandidates, name);
+  preloadSession.packages = plan.mergedPackages;
+  preloadSession.filename = name;
+  preloadSession.lastOnTracSyncAt = Date.now();
+  preloadSession.timestamp = Date.now();
+
+  autoDetectAndActivateManifestRouteProfile(preloadSession.packages, name, true);
+  applySpatialSlottingToSession();
+  savePreloadSession();
+  renderPreloadSessionUI();
+
+  const localDelta = computeLocalOnlyDeltaPackages(preloadSession.packages).length;
+  exportCarouselState.lastMergeSummary =
+    'Merged ' + name + ': +' + plan.newlyAdded.length + ' new, ' +
+    plan.localAppScansCount + ' local scans preserved, ' +
+    localDelta + ' local-only delta.';
+
+  exportCarouselState.bulkTaskCompleted = false;
+  exportCarouselState.csvCompleted = false;
+  renderExportCarouselAll();
+  showToast('OnTrac manifest synced! Local scans preserved.', 'ok');
+}
+
+function triggerCarouselBulkTaskAction(shouldLaunchAndScroll) {
+  const selRes = computeCarouselSelectionResult();
+  const sourcePkgs = exportCarouselState.bulkScope === 'delta'
+    ? selRes.localOnlyDelta
+    : selRes.selectedPackages;
+
+  if (!sourcePkgs.length) {
+    showToast(
+      exportCarouselState.bulkScope === 'delta'
+        ? '0 Local-Only Delta packages in this split — switch to All Selected'
+        : 'No packages selected',
+      'warn'
+    );
+    return;
+  }
+
+  const sorted = sortPackagesBySequenceNumeric(sourcePkgs);
+  recordBarcodesInSessionLedger(sorted);
+  const structured = sorted.map(p => ({
+    trackingNumber: p.barcode,
+    rawSeqLabel: p.rawSeqLabel || p.seq,
+    streetAddress: p.addressLine1 || p.primaryAddr || p.cardAddress || p.address,
+    city: p.city || '',
+    state: p.state || '',
+    zip: p.zip || '',
+    recipientName: p.recipient || ''
+  }));
+
+  exportCarouselState.bulkTaskCompleted = true;
+  renderExportCarouselSlide3();
+
+  if (shouldLaunchAndScroll) {
+    exportCarouselState.returnedToBulkTask = true;
+    closeBottomSheet('exportCarouselSheet');
+    $('#bulkCarouselReturnText').text('Step 1/2 Done (' + sorted.length + ' barcodes queued)');
+    $('#bulkCarouselReturnBanner').show();
+
+    window.transferItemsToBulkTask(structured, 'Export Carousel');
+    // Enable smooth Auto-Scroll once barcodes render inside dedicated scroller
+    setTimeout(() => {
+      if (typeof toggleAutoScroll === 'function' && !bulkAutoScrollActive) {
+        const scroller = document.getElementById('bulkBarcodeListScroller');
+        if (scroller && scroller.scrollHeight > scroller.clientHeight + 2) {
+          toggleAutoScroll();
+        }
+      }
+    }, 360);
+  } else {
+    // Queue in Bulk Task without closing Slide 3
+    const lines = structured.map(item => [item.trackingNumber, item.rawSeqLabel ? ('Seq #' + item.rawSeqLabel) : '', item.streetAddress, item.recipientName].filter(Boolean).join(' | '));
+    $('#barcodesBatchText').val(lines.join('\n'));
+    showToast('Queued ' + sorted.length + ' sequential barcodes in Bulk Task!', 'ok');
+  }
+}
+
+function returnToExportCarouselStep3() {
+  if (typeof pauseBulkAutoScroll === 'function') {
+    pauseBulkAutoScroll();
+  }
+  $('#bulkCarouselReturnBanner').hide();
+  exportCarouselState.returnedToBulkTask = false;
+  switchToTab('preload-scan-tab');
+  setTimeout(() => {
+    openExportCarousel(3);
+  }, 120);
+}
+
+function triggerCarouselCsvAction() {
+  const selRes = computeCarouselSelectionResult();
+  const sorted = selRes.selectedPackages;
+  if (!sorted.length) {
+    showToast('No packages selected for CSV export', 'warn');
+    return;
+  }
+
+  // Temporarily scope active zone slug for filename builder
+  const prevZoneSet = new Set(preloadActiveZoneIds);
+  preloadActiveZoneIds = new Set(exportCarouselState.selectedZoneIds);
+  try {
+    if (exportCarouselState.csvFormat === 'roadwarrior') {
+      exportAuditedRoadWarriorCsv(sorted);
+    } else {
+      exportAuditedCircuitCsv(sorted);
+    }
+  } finally {
+    preloadActiveZoneIds = prevZoneSet;
+  }
+
+  exportCarouselState.csvCompleted = true;
+  renderExportCarouselSlide3();
+}
+
+async function logCarouselSessionAndFinish() {
+  const selRes = computeCarouselSelectionResult();
+  const prof = getActiveRouteProfileObj();
+  const zoneLabels = Array.from(exportCarouselState.selectedZoneIds).map(id => {
+    if (id === 'unassigned') return 'Unzoned';
+    const z = (preloadZoneConfig.zones || []).find(item => item.id === id);
+    return z ? (z.label || z.name) : id;
+  });
+
+  const snapshot = {
+    sessionId: 'export_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+    timestamp: new Date().toISOString(),
+    updatedAt: Date.now(),
+    routeId: prof.routeId,
+    routeName: prof.routeName,
+    filename: (preloadSession && preloadSession.filename) || 'manifest.csv',
+    zonesIncluded: zoneLabels,
+    inverseSplit: Boolean(exportCarouselState.inverseSplit),
+    packageCount: selRes.selectedCount,
+    totalCount: selRes.totalCount,
+    scannedCount: selRes.selectedPackages.filter(p => isPkgLocallyScanned(p) || isPkgCarrierScannedOrLoaded(p)).length,
+    bulkTaskExported: Boolean(exportCarouselState.bulkTaskCompleted),
+    csvExported: Boolean(exportCarouselState.csvCompleted),
+    reason: 'Export Split (' + (exportCarouselState.inverseSplit ? 'Inverse' : zoneLabels.join('+')) + ')',
+    packages: selRes.selectedPackages.slice()
+  };
+
+  try {
+    await idbSaveHistorySnapshot(snapshot);
+  } catch (e) {}
+
+  exportCarouselState.returnedToBulkTask = false;
+  exportCarouselState.isOpen = false;
+  $('#bulkCarouselReturnBanner').hide();
+  closeBottomSheet('exportCarouselSheet');
+
+  const doneParts = [];
+  if (snapshot.bulkTaskExported) doneParts.push('Bulk Task');
+  if (snapshot.csvExported) doneParts.push('CSV');
+  showToast(
+    'Logged ' + prof.routeName + ' split (' + snapshot.packageCount + ' pkgs' + (doneParts.length ? (' • ' + doneParts.join(' + ')) : '') + ')',
+    'ok'
+  );
+}
+
 
 
 /* ==========================================================================
