@@ -576,7 +576,7 @@ barcodeApi.put("/preferences", async function (req, res) {
     const body = req.body || {};
     const days = [3, 7, 10].includes(Number(body.defaultRetentionDays)) ? Number(body.defaultRetentionDays) : 3;
     const sortOrder = body.defaultSortOrder === "recent" ? "recent" : "seq";
-    const carrierFilter = ["auto", "ontrac", "speedx", "all"].includes(body.carrierFilter) ? body.carrierFilter : "auto";
+    const carrierFilter = ["auto", "ontrac", "speedx", "gobolt", "all"].includes(body.carrierFilter) ? body.carrierFilter : "auto";
 
     const update = {
       userId: effectiveUserId,

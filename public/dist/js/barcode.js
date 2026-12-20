@@ -1692,11 +1692,7 @@ function sortPackagesBySequenceNumeric(pkgs) {
 
 function getActiveRemainderZoneId() {
   ensureActiveZoneConfig(false);
-  if (preloadSession && preloadSession.sessionRemainderZoneId) {
-    const exists = (preloadZoneConfig.zones || []).some(z => z.id === preloadSession.sessionRemainderZoneId);
-    if (exists) return preloadSession.sessionRemainderZoneId;
-  }
-  const remZ = (preloadZoneConfig.zones || []).find(z => z.isRemainderZone);
+  const remZ = (preloadZoneConfig.zones || []).find(z => Boolean(z.isRemainderZone));
   return remZ ? remZ.id : '';
 }
 
@@ -2091,6 +2087,22 @@ function hydrateSessionObject(parsed) {
   if (!parsed.sessionId) {
     parsed.sessionId = 'sess_' + (parsed.timestamp || Date.now()) + '_' + Math.random().toString(36).slice(2, 6);
   }
+  if (parsed.sessionRemainderZoneId !== undefined) {
+    // Migrate legacy sessionRemainderZoneId only if preloadZoneConfig has no active remainder zone configured yet
+    ensureActiveZoneConfig(false);
+    const hasConfiguredRemainder = (preloadZoneConfig.zones || []).some(z => Boolean(z.isRemainderZone));
+    if (!hasConfiguredRemainder && parsed.sessionRemainderZoneId) {
+      const matchZ = (preloadZoneConfig.zones || []).some(z => z.id === parsed.sessionRemainderZoneId);
+      if (matchZ) {
+        preloadZoneConfig = Object.assign({}, preloadZoneConfig, {
+          zones: (preloadZoneConfig.zones || []).map(z => Object.assign({}, z, {
+            isRemainderZone: z.id === parsed.sessionRemainderZoneId
+          }))
+        });
+      }
+    }
+    delete parsed.sessionRemainderZoneId;
+  }
   preloadSession = parsed;
   preloadSession.active = true;
 
@@ -2246,8 +2258,14 @@ function syncActiveSessionToCloud() {
   syncToCloudServer({ activeSession: activePayload });
 }
 
+let localUserPrefsUpdatedAt = 0;
+
 function applyUserPrefsObject(prefs, applySortToActive = false) {
   if (!prefs) return;
+  const incomingTs = prefs.updatedAt ? new Date(prefs.updatedAt).getTime() : 0;
+  if (Number.isFinite(incomingTs) && incomingTs > localUserPrefsUpdatedAt) {
+    localUserPrefsUpdatedAt = incomingTs;
+  }
   if ([3, 7, 10].includes(Number(prefs.defaultRetentionDays))) {
     userRetentionDays = Number(prefs.defaultRetentionDays);
   }
@@ -2288,9 +2306,15 @@ function applyUserPrefsObject(prefs, applySortToActive = false) {
     applySpatialSlottingToSession();
   }
   updateRetentionToggleUI();
+  const ws = document.getElementById('routeZonesWorkspace');
+  if (ws && ws.style.display !== 'none' && typeof renderAllRzWorkspaceSections === 'function') {
+    renderAllRzWorkspaceSections();
+  }
 }
 
 async function persistUserPrefs() {
+  const nowTs = Date.now();
+  localUserPrefsUpdatedAt = nowTs;
   const prefsObj = {
     defaultRetentionDays: userRetentionDays,
     carrierFilter: preloadCarrierMode,
@@ -2298,8 +2322,8 @@ async function persistUserPrefs() {
     voiceEnabled: preloadVoiceEnabled,
     hapticEnabled: preloadVibrateEnabled,
     defaultSortOrder: preloadListSortMode,
-    zoneConfig: preloadZoneConfig,
-    updatedAt: Date.now()
+    zoneConfig: JSON.parse(JSON.stringify(preloadZoneConfig)),
+    updatedAt: nowTs
   };
 
   try { localStorage.setItem(USER_PREFS_LS_KEY, JSON.stringify(prefsObj)); } catch (e) {}
@@ -2404,9 +2428,30 @@ async function bootstrapCloudAndSso() {
     acedAuthState.cloudHistory = Array.isArray(data.history) ? data.history : [];
 
     if (data.prefs) {
-      const noLocalActive = !preloadSession || !preloadSession.active || !preloadSession.packages.length;
-      applyUserPrefsObject(data.prefs, noLocalActive);
-      idbSetKV('user_prefs', data.prefs);
+      const remoteTs = data.prefs.updatedAt ? new Date(data.prefs.updatedAt).getTime() : 0;
+      const remoteHasConfiguredZones = Boolean(
+        data.prefs.zoneConfig &&
+        Array.isArray(data.prefs.zoneConfig.zones) &&
+        data.prefs.zoneConfig.zones.some(z => (Array.isArray(z.streets) && z.streets.length > 0) || Boolean(z.isRemainderZone))
+      );
+      const localHasConfiguredZones = Boolean(
+        preloadZoneConfig &&
+        Array.isArray(preloadZoneConfig.zones) &&
+        preloadZoneConfig.zones.some(z => (Array.isArray(z.streets) && z.streets.length > 0) || Boolean(z.isRemainderZone))
+      );
+
+      if ((localUserPrefsUpdatedAt > 0 && remoteTs < localUserPrefsUpdatedAt) || (localHasConfiguredZones && !remoteHasConfiguredZones)) {
+        // Local device has newer or richer Zone Memory — sync it up to MongoDB instead of overwriting locally
+        if (data.mongoConnected) {
+          persistUserPrefs();
+        }
+      } else {
+        const noLocalActive = !preloadSession || !preloadSession.active || !preloadSession.packages.length;
+        applyUserPrefsObject(data.prefs, noLocalActive);
+        idbSetKV('user_prefs', Object.assign({}, data.prefs, { zoneConfig: preloadZoneConfig }));
+      }
+    } else if (data.mongoConnected) {
+      persistUserPrefs();
     }
 
     // Reconcile Active Session:
@@ -8362,6 +8407,9 @@ function switchRzWorkspaceTab(tabName) {
   $('.rz-subnav-tab').removeClass('active');
   $('.rz-pane').removeClass('is-active');
 
+  // Always refresh all sections directly from live preloadZoneConfig when switching tabs
+  renderAllRzWorkspaceSections();
+
   if (rzCurrentTab === 'memory') {
     $('#rzTabBtnMemory').addClass('active');
     $('#rzPaneMemory').addClass('is-active');
@@ -8496,12 +8544,70 @@ function getPackagesForSelectedRzSource() {
   return [];
 }
 
+function normalizeZoneStreetKey(rawStreet) {
+  const s = String(rawStreet || '').trim();
+  if (!s) return '';
+  if (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.normalizeStreetAddress) {
+    const parsed = StreetNormalizer.normalizeStreetAddress(s);
+    if (parsed && parsed.normalizedStreet) {
+      return parsed.normalizedStreet.trim().toUpperCase();
+    }
+  }
+  return s.toUpperCase();
+}
+
+function getStopRangeNumber(pkg) {
+  if (!pkg || typeof pkg !== 'object') return null;
+
+  const rawLabel = String(pkg.rawSeqLabel ?? pkg.seq ?? pkg.seqNo ?? '').trim();
+  const cleanLabel = rawLabel.replace(/^#+\s*/, '').trim();
+
+  // 1. Check pkg.baseStopNum first
+  if (Number.isFinite(pkg.baseStopNum)) {
+    const baseStop = Math.trunc(pkg.baseStopNum);
+    const numSeq = Number.isFinite(pkg.numericSeq) ? pkg.numericSeq : baseStop;
+    return {
+      baseStop,
+      numericStop: numSeq,
+      rawLabel: cleanLabel || String(baseStop)
+    };
+  }
+
+  // 2. Check pkg.numericSeq next
+  if (Number.isFinite(pkg.numericSeq)) {
+    const baseStop = Math.trunc(pkg.numericSeq);
+    return {
+      baseStop,
+      numericStop: pkg.numericSeq,
+      rawLabel: cleanLabel || String(pkg.numericSeq)
+    };
+  }
+
+  // 3. Parse rawSeqLabel / seq by stripping '#' and non-numeric prefixes (e.g. "#327.10" -> 327.10, baseStop 327)
+  if (!rawLabel || rawLabel === '?' || rawLabel === '--') return null;
+  const stripped = rawLabel.replace(/^[^0-9]+/, '');
+  const match = stripped.match(/^(\d+)(?:\.(\d+))?/);
+  if (!match) return null;
+
+  const baseStop = parseInt(match[1], 10);
+  if (!Number.isFinite(baseStop)) return null;
+  const subStop = match[2] ? parseInt(match[2], 10) : 0;
+  const numericStop = baseStop + (Number.isFinite(subStop) ? (subStop / 10000) : 0);
+
+  return {
+    baseStop,
+    numericStop,
+    rawLabel: cleanLabel || (match[2] ? (match[1] + '.' + match[2]) : match[1])
+  };
+}
+
 function findDirectZoneForStreet(normStreet) {
-  if (!normStreet) return null;
+  const key = normalizeZoneStreetKey(normStreet);
+  if (!key) return null;
   const zones = (preloadZoneConfig && preloadZoneConfig.zones) || [];
   for (let i = 0; i < zones.length; i++) {
     const z = zones[i];
-    if (Array.isArray(z.streets) && z.streets.includes(normStreet)) {
+    if (Array.isArray(z.streets) && z.streets.some(st => normalizeZoneStreetKey(st) === key)) {
       return z;
     }
   }
@@ -8531,7 +8637,7 @@ function extractUniqueStreetEntriesForCurrentSource() {
 
   if (rzSelectedSource === 'all_saved') {
     // Combined Mode: Aggregate unique streets across active + all saved sessions with manifest frequency
-    const streetMap = new Map(); // normStreet -> { street, manifestIds: Set, totalPkgs: number }
+    const streetMap = new Map();
     const sourcesToScan = [];
     if (preloadSession && Array.isArray(preloadSession.packages) && preloadSession.packages.length) {
       sourcesToScan.push({ id: preloadSession.sessionId || 'active_now', packages: preloadSession.packages });
@@ -8547,10 +8653,10 @@ function extractUniqueStreetEntriesForCurrentSource() {
     sourcesToScan.forEach(src => {
       src.packages.forEach(p => {
         const addr = p.addressLine1 || p.primaryAddr || p.address || '';
-        const norm = p.normalizedStreet || (typeof StreetNormalizer !== 'undefined' ? StreetNormalizer.normalizeStreetAddress(addr).normalizedStreet : '');
+        const norm = normalizeZoneStreetKey(p.normalizedStreet || addr);
         if (!norm) return;
         if (!streetMap.has(norm)) {
-          streetMap.set(norm, { street: norm, manifestIds: new Set(), totalPkgs: 0, stopNums: [], stopEntries: [], earliestStop: Infinity });
+          streetMap.set(norm, { street: norm, manifestIds: new Set(), totalPkgs: 0, baseStops: [], stopNums: [], stopEntries: [], earliestStop: Infinity });
         }
         const rec = streetMap.get(norm);
         rec.manifestIds.add(src.id);
@@ -8566,25 +8672,25 @@ function extractUniqueStreetEntriesForCurrentSource() {
   }
 
   // Single Manifest Mode (Active Manifest OR Individual Historical Manifest)
+  // Never skip any package regardless of assignedViaRemainder or existing zoneId
   const pkgs = getPackagesForSelectedRzSource();
   const streetMap = new Map();
 
   pkgs.forEach((p, idx) => {
     const addr = p.addressLine1 || p.primaryAddr || p.address || '';
-    const norm = p.normalizedStreet || (typeof StreetNormalizer !== 'undefined' ? StreetNormalizer.normalizeStreetAddress(addr).normalizedStreet : '');
+    const norm = normalizeZoneStreetKey(p.normalizedStreet || addr);
     if (!norm) return;
 
-    const seqParts = (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.parseSeqNoParts)
-      ? StreetNormalizer.parseSeqNoParts(p.rawSeqLabel || p.seq)
-      : { rawSeqLabel: String(p.seq || '?'), numericSeq: parseFloat(p.seq) };
+    const stopInfo = getStopRangeNumber(p);
+    const num = stopInfo ? stopInfo.numericStop : Infinity;
 
-    const num = Number.isFinite(seqParts.numericSeq) ? seqParts.numericSeq : Infinity;
     if (!streetMap.has(norm)) {
       streetMap.set(norm, {
         street: norm,
         totalPkgs: 0,
         earliestStop: num,
         firstIndex: idx,
+        baseStops: [],
         stopNums: [],
         stopEntries: []
       });
@@ -8592,9 +8698,14 @@ function extractUniqueStreetEntriesForCurrentSource() {
     const rec = streetMap.get(norm);
     rec.totalPkgs += 1;
     if (num < rec.earliestStop) rec.earliestStop = num;
-    if (Number.isFinite(num)) {
-      rec.stopNums.push(num);
-      rec.stopEntries.push({ num, label: seqParts.rawSeqLabel });
+    if (stopInfo) {
+      rec.baseStops.push(stopInfo.baseStop);
+      rec.stopNums.push(stopInfo.numericStop);
+      rec.stopEntries.push({
+        num: stopInfo.numericStop,
+        baseStop: stopInfo.baseStop,
+        label: stopInfo.rawLabel
+      });
     }
   });
 
@@ -8613,18 +8724,31 @@ function extractUniqueStreetEntriesForCurrentSource() {
 
 function getParsedRzRangeBounds() {
   if (rzSelectedSource === 'all_saved') return null;
-  const rawStart = ($('#rzRangeStart').val() || '').trim();
-  const rawEnd = ($('#rzRangeEnd').val() || '').trim();
+  const rawStart = String($('#rzRangeStart').val() || '').trim().replace(/^#+\s*/, '');
+  const rawEnd = String($('#rzRangeEnd').val() || '').trim().replace(/^#+\s*/, '');
   if (rawStart === '' || rawEnd === '') return null;
   const s = parseFloat(rawStart);
   const e = parseFloat(rawEnd);
   if (!Number.isFinite(s) || !Number.isFinite(e)) return null;
-  return { minS: Math.min(s, e), maxS: Math.max(s, e) };
+  const minRaw = Math.min(s, e);
+  const maxRaw = Math.max(s, e);
+  return {
+    startNum: Math.trunc(minRaw),
+    endNum: Math.trunc(maxRaw),
+    minS: Math.trunc(minRaw),
+    maxS: Math.trunc(maxRaw)
+  };
 }
 
 function doesStreetEntryMatchRange(entry, bounds) {
-  if (!bounds || !entry || !Array.isArray(entry.stopNums)) return false;
-  return entry.stopNums.some(n => n >= bounds.minS && n <= bounds.maxS);
+  if (!bounds || !entry) return false;
+  if (Array.isArray(entry.baseStops) && entry.baseStops.length > 0) {
+    return entry.baseStops.some(baseStop => baseStop >= bounds.startNum && baseStop <= bounds.endNum);
+  }
+  if (Array.isArray(entry.stopNums) && entry.stopNums.length > 0) {
+    return entry.stopNums.some(n => Math.trunc(n) >= bounds.startNum && Math.trunc(n) <= bounds.endNum);
+  }
+  return false;
 }
 
 function onRzRangePreviewInput() {
@@ -8637,14 +8761,24 @@ function updateRzRangeButtonPreview() {
   const btn = $('#rzRangeCaptureBtn');
   const badge = $('#rzRangeMatchPreviewBadge');
   if (!bounds) {
-    btn.text('Capture Streets');
+    btn.text('Capture Streets').removeClass('disabled');
     badge.addClass('d-none');
     return;
   }
+  const zones = (preloadZoneConfig && preloadZoneConfig.zones) || [];
+  const targetId = $('#rzRangeTargetZone').val() || (zones[0] && zones[0].id);
+  const targetZone = zones.find(z => z.id === targetId) || zones[0];
+  const targetName = targetZone ? targetZone.name : 'Zone';
+
   const allEntries = extractUniqueStreetEntriesForCurrentSource();
   const matched = allEntries.filter(e => doesStreetEntryMatchRange(e, bounds));
-  btn.text('Capture (' + matched.length + ' street' + (matched.length === 1 ? '' : 's') + ')');
-  badge.text(matched.length + ' street' + (matched.length === 1 ? '' : 's') + ' in #' + bounds.minS + '–#' + bounds.maxS).removeClass('d-none');
+  if (matched.length === 0) {
+    btn.text('No Stops in Range');
+    badge.text('0 streets in #' + bounds.startNum + '–#' + bounds.endNum).removeClass('d-none');
+  } else {
+    btn.text('Capture ' + matched.length + ' Street' + (matched.length === 1 ? '' : 's') + ' → ' + targetName);
+    badge.text(matched.length + ' street' + (matched.length === 1 ? '' : 's') + ' in #' + bounds.startNum + '–#' + bounds.endNum).removeClass('d-none');
+  }
 }
 
 function toggleRzUnassignedOnly() {
@@ -8654,6 +8788,7 @@ function toggleRzUnassignedOnly() {
 }
 
 function renderRzBuilderPane() {
+  ensureActiveZoneConfig(false);
   const isCombined = rzSelectedSource === 'all_saved';
   $('#rzRangeCaptureCard').toggleClass('d-none', isCombined);
   $('#rzCombinedModeHint').toggleClass('d-none', !isCombined);
@@ -8661,14 +8796,25 @@ function renderRzBuilderPane() {
   const allEntries = extractUniqueStreetEntriesForCurrentSource();
   $('#rzSourceMetaBadge').text(allEntries.length + ' unique street' + (allEntries.length === 1 ? '' : 's'));
 
-  // Inverse Selection Card (Active Manifest + unassigned streets > 0)
+  const zones = (preloadZoneConfig && preloadZoneConfig.zones) || [];
+  const remZoneId = getActiveRemainderZoneId();
+  const remZoneObj = remZoneId ? zones.find(z => z.id === remZoneId) : null;
+
+  // Inverse Selection Card (Active Manifest when unassigned streets remain OR Remainder is active)
   const unassignedActiveEntries = rzSelectedSource === 'active'
     ? allEntries.filter(e => !findDirectZoneForStreet(e.street))
     : [];
 
-  if (rzSelectedSource === 'active' && unassignedActiveEntries.length > 0) {
+  if (rzSelectedSource === 'active' && (unassignedActiveEntries.length > 0 || remZoneObj)) {
     $('#rzRemainingStreetsCount').text(unassignedActiveEntries.length);
     $('#rzInverseAssignCard').removeClass('d-none');
+    if (remZoneObj) {
+      $('#rzActiveRemainderPill').text('Remainder: ' + remZoneObj.name).removeClass('d-none');
+      $('#rzClearRemainderBtn').removeClass('d-none');
+    } else {
+      $('#rzActiveRemainderPill').addClass('d-none');
+      $('#rzClearRemainderBtn').addClass('d-none');
+    }
   } else {
     $('#rzInverseAssignCard').addClass('d-none');
   }
@@ -8763,31 +8909,115 @@ function renderRzStreetChecklist(precomputedEntries) {
   container.html(rowsHtml);
 }
 
+/**
+ * Immutable helper: moves `orderedStreets` out of any other zone's `streets` array
+ * and appends them (deduplicated, in manifest route order) into `targetZoneId`.
+ */
+function moveStreetsToZoneImmutable(baseCfg, orderedStreets, targetZoneId) {
+  const cfg = (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.ensureZoneConfig)
+    ? StreetNormalizer.ensureZoneConfig(baseCfg)
+    : JSON.parse(JSON.stringify(baseCfg || DEFAULT_ZONE_CONFIG));
+
+  const incomingOrdered = [];
+  const incomingSet = new Set();
+  (Array.isArray(orderedStreets) ? orderedStreets : []).forEach(st => {
+    const norm = normalizeZoneStreetKey(st);
+    if (norm && !incomingSet.has(norm)) {
+      incomingSet.add(norm);
+      incomingOrdered.push(norm);
+    }
+  });
+
+  if (!incomingOrdered.length) {
+    return { nextConfig: cfg, movedOrAddedCount: 0, targetZone: cfg.zones.find(z => z.id === targetZoneId) || null };
+  }
+
+  let movedOrAddedCount = 0;
+  let updatedTargetZone = null;
+
+  const nextZones = (cfg.zones || []).map(z => {
+    const existingNorm = [];
+    const seenExisting = new Set();
+    (Array.isArray(z.streets) ? z.streets : []).forEach(st => {
+      const n = normalizeZoneStreetKey(st);
+      if (n && !seenExisting.has(n)) {
+        seenExisting.add(n);
+        existingNorm.push(n);
+      }
+    });
+
+    if (z.id !== targetZoneId) {
+      // Remove captured streets from every OTHER zone so recapturing cleanly transfers ownership
+      const filtered = existingNorm.filter(st => !incomingSet.has(st));
+      return Object.assign({}, z, { streets: filtered });
+    }
+
+    // Target zone: retain existing streets in order, then append newly captured streets in route order
+    const merged = existingNorm.slice();
+    incomingOrdered.forEach(st => {
+      if (!seenExisting.has(st)) {
+        seenExisting.add(st);
+        merged.push(st);
+        movedOrAddedCount += 1;
+      }
+    });
+    const nextTarget = Object.assign({}, z, { streets: merged });
+    updatedTargetZone = nextTarget;
+    return nextTarget;
+  });
+
+  return {
+    nextConfig: Object.assign({}, cfg, { zones: nextZones }),
+    movedOrAddedCount,
+    capturedCount: incomingOrdered.length,
+    targetZone: updatedTargetZone
+  };
+}
+
+/**
+ * Immutable helper: sets `isRemainderZone: z.id === remainderZoneId` across all zones
+ * (or clears `isRemainderZone: false` on every zone when `remainderZoneId` is empty/null).
+ */
+function setExclusiveRemainderZoneImmutable(baseCfg, remainderZoneId) {
+  const cfg = (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.ensureZoneConfig)
+    ? StreetNormalizer.ensureZoneConfig(baseCfg)
+    : JSON.parse(JSON.stringify(baseCfg || DEFAULT_ZONE_CONFIG));
+
+  const activeId = remainderZoneId ? String(remainderZoneId) : '';
+  const nextZones = (cfg.zones || []).map(z => Object.assign({}, z, {
+    isRemainderZone: Boolean(activeId) && z.id === activeId
+  }));
+  return Object.assign({}, cfg, { zones: nextZones });
+}
+
+function commitZoneConfigUpdate(nextCfg, toastMsg) {
+  preloadZoneConfig = (typeof StreetNormalizer !== 'undefined' && StreetNormalizer.ensureZoneConfig)
+    ? StreetNormalizer.ensureZoneConfig(nextCfg)
+    : JSON.parse(JSON.stringify(nextCfg));
+
+  if (preloadSession && preloadSession.sessionRemainderZoneId !== undefined) {
+    delete preloadSession.sessionRemainderZoneId;
+  }
+
+  saveZonesAndRefresh(toastMsg);
+}
+
 function assignSingleStreetToZone(streetNorm, targetZoneId) {
   ensureActiveZoneConfig(false);
-  const norm = String(streetNorm || '').trim().toUpperCase();
+  const norm = normalizeZoneStreetKey(streetNorm);
   if (!norm) return;
 
   const zones = preloadZoneConfig.zones || [];
-  const targetZone = zones.find(z => z.id === targetZoneId);
-  if (!targetZone) {
+  if (!zones.some(z => z.id === targetZoneId)) {
     showToast('Select a valid target zone', 'warn');
     return;
   }
 
-  // Remove from any other zone if moving, or deduplicate in target zone
-  zones.forEach(z => {
-    if (z.id !== targetZoneId && Array.isArray(z.streets)) {
-      const idx = z.streets.indexOf(norm);
-      if (idx !== -1) z.streets.splice(idx, 1);
-    }
-  });
-
-  if (!targetZone.streets.includes(norm)) {
-    targetZone.streets.push(norm);
-  }
-
-  saveZonesAndRefresh('Assigned ' + norm + ' → ' + targetZone.name + ' (' + targetZone.streets.length + ' total)');
+  const res = moveStreetsToZoneImmutable(preloadZoneConfig, [norm], targetZoneId);
+  rzExpandedZoneIds.add(targetZoneId);
+  const targetName = res.targetZone ? res.targetZone.name : 'Zone';
+  const totalCnt = (res.targetZone && res.targetZone.streets) ? res.targetZone.streets.length : 0;
+  commitZoneConfigUpdate(res.nextConfig, 'Saved ' + norm + ' to ' + targetName + ' (' + totalCnt + ' total)');
 }
 
 function captureStreetsFromStopRange() {
@@ -8815,31 +9045,21 @@ function captureStreetsFromStopRange() {
   const matching = entries.filter(e => doesStreetEntryMatchRange(e, bounds));
 
   if (!matching.length) {
-    showToast('No streets found in stops ' + bounds.minS + '–' + bounds.maxS, 'warn');
+    showToast('No streets found in stops ' + bounds.startNum + '–' + bounds.endNum, 'warn');
     return;
   }
 
-  let newlyAdded = 0;
-  matching.forEach(entry => {
-    // Move/deduplicate cleanly into targetZone in exact route stop order
-    zones.forEach(z => {
-      if (z.id !== targetZone.id && Array.isArray(z.streets)) {
-        const prevIdx = z.streets.indexOf(entry.street);
-        if (prevIdx !== -1) z.streets.splice(prevIdx, 1);
-      }
-    });
-    if (!targetZone.streets.includes(entry.street)) {
-      targetZone.streets.push(entry.street);
-      newlyAdded++;
-    }
-  });
+  const orderedStreets = matching.map(e => e.street);
+  const res = moveStreetsToZoneImmutable(preloadZoneConfig, orderedStreets, targetZone.id);
+  rzExpandedZoneIds.add(targetZone.id);
 
   $('#rzRangeStart').val('');
   $('#rzRangeEnd').val('');
-  saveZonesAndRefresh(
-    newlyAdded > 0
-      ? ('Added ' + newlyAdded + ' street' + (newlyAdded === 1 ? '' : 's') + ' to ' + targetZone.name + ' (' + targetZone.streets.length + ' total)')
-      : ('All ' + matching.length + ' street(s) in #' + bounds.minS + '–#' + bounds.maxS + ' already in ' + targetZone.name)
+
+  const updatedName = res.targetZone ? res.targetZone.name : targetZone.name;
+  commitZoneConfigUpdate(
+    res.nextConfig,
+    'Saved ' + orderedStreets.length + ' street' + (orderedStreets.length === 1 ? '' : 's') + ' to ' + updatedName
   );
 }
 
@@ -8862,42 +9082,43 @@ function applyInverseRemainingZones() {
   const entries = extractUniqueStreetEntriesForCurrentSource();
   const unassigned = entries.filter(e => !findDirectZoneForStreet(e.street));
 
-  if (!unassigned.length) {
-    showToast('0 unassigned streets remain in today\'s manifest', 'warn');
-    return;
-  }
-
   if (mode === 'save_memory') {
-    let added = 0;
-    unassigned.forEach(entry => {
-      if (!targetZone.streets.includes(entry.street)) {
-        targetZone.streets.push(entry.street);
-        added++;
-      }
-    });
-    saveZonesAndRefresh('Saved ' + added + ' remaining street(s) in route order to ' + targetZone.name + ' (' + targetZone.streets.length + ' total)');
+    if (!unassigned.length) {
+      showToast('0 unassigned streets remain in today\'s manifest', 'warn');
+      return;
+    }
+    const orderedUnassigned = unassigned.map(e => e.street);
+    const res = moveStreetsToZoneImmutable(preloadZoneConfig, orderedUnassigned, targetZone.id);
+    rzExpandedZoneIds.add(targetZone.id);
+    const updatedName = res.targetZone ? res.targetZone.name : targetZone.name;
+    commitZoneConfigUpdate(
+      res.nextConfig,
+      'Saved ' + orderedUnassigned.length + ' street' + (orderedUnassigned.length === 1 ? '' : 's') + ' to ' + updatedName
+    );
   } else {
-    // Today's Split Only: mark targetZone as active session Remainder Zone without bloating permanent street memory
-    preloadSession.sessionRemainderZoneId = targetZone.id;
-    zones.forEach(z => { z.isRemainderZone = (z.id === targetZone.id); });
-    saveZonesAndRefresh(targetZone.name + ' set as Remainder Zone (' + unassigned.length + ' remaining streets routed for today)');
+    // Today's Split Only: exclusively set targetZone as the sole Remainder Zone (clearing any previous Remainder zone immediately)
+    const nextCfg = setExclusiveRemainderZoneImmutable(preloadZoneConfig, targetZone.id);
+    commitZoneConfigUpdate(
+      nextCfg,
+      targetZone.name + ' set as Remainder Zone (' + unassigned.length + ' street' + (unassigned.length === 1 ? '' : 's') + ' routed for today)'
+    );
   }
 }
 
 function toggleZoneRemainderMode(zoneId, enabled) {
   ensureActiveZoneConfig(false);
-  const zones = preloadZoneConfig.zones || [];
-  zones.forEach(z => {
-    z.isRemainderZone = (enabled && z.id === zoneId);
-  });
-  if (preloadSession) {
-    preloadSession.sessionRemainderZoneId = enabled ? zoneId : '';
-  }
-  const targetZ = zones.find(z => z.id === zoneId);
+  const nextCfg = setExclusiveRemainderZoneImmutable(preloadZoneConfig, enabled ? zoneId : '');
+  const targetZ = (nextCfg.zones || []).find(z => z.id === zoneId);
   const msg = enabled && targetZ
     ? (targetZ.name + ' active as Catch-All Remainder Zone')
-    : 'Remainder Catch-All Zone disabled';
-  saveZonesAndRefresh(msg);
+    : 'Remainder Catch-All Zone cleared';
+  commitZoneConfigUpdate(nextCfg, msg);
+}
+
+function clearAllRemainderZones() {
+  ensureActiveZoneConfig(false);
+  const nextCfg = setExclusiveRemainderZoneImmutable(preloadZoneConfig, '');
+  commitZoneConfigUpdate(nextCfg, 'Cleared Remainder Zone — unmapped stops are now Unassigned');
 }
 
 function renderRzZoneMemoryCards() {
@@ -8930,11 +9151,14 @@ function renderRzZoneMemoryCards() {
 
     return '<div class="rz-card mb-2.5">' +
       '<div class="d-flex align-items-center justify-content-between gap-2">' +
-        '<div class="d-flex align-items-center gap-2 flex-grow-1 min-w-0">' +
+        '<div class="d-flex align-items-center gap-2 flex-grow-1 min-w-0 flex-wrap">' +
           '<span style="width:12px;height:12px;border-radius:50%;background:' + z.color + ';flex-shrink:0;"></span>' +
           '<input type="text" class="form-control form-control-sm fw-bold" style="max-width:140px;" value="' + escapeHtml(z.name) + '" onchange="renameZoneInConfig(\'' + z.id + '\', this.value)">' +
           '<span class="badge bg-light text-dark border">' + streets.length + ' st</span>' +
-          (isRem ? '<span class="badge bg-warning-subtle text-warning-emphasis border">Remainder</span>' : '') +
+          (isRem
+            ? '<span class="badge bg-warning-subtle text-warning-emphasis border">Remainder</span>' +
+              '<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1.5 fw-semibold" style="font-size:10.5px; height:21px;" onclick="clearAllRemainderZones()" title="Turn off Remainder catch-all">Clear Remainder</button>'
+            : '') +
         '</div>' +
         '<div class="d-flex align-items-center gap-1 flex-shrink-0">' +
           '<button type="button" class="btn btn-sm btn-light border py-0.5 px-2" onclick="toggleRzZoneCardExpand(\'' + z.id + '\')">' +
@@ -8971,9 +9195,17 @@ function renderRzDriverAssignmentCards() {
 
   const zones = preloadZoneConfig.zones || [];
   const remId = getActiveRemainderZoneId();
+  const remZone = remId ? zones.find(z => z.id === remId) : null;
   const pkgs = (preloadSession && Array.isArray(preloadSession.packages)) ? preloadSession.packages : [];
 
-  const html = zones.map(z => {
+  const remBannerHtml = remZone
+    ? '<div class="d-flex align-items-center justify-content-between p-2 mb-2 rounded border bg-warning-subtle">' +
+        '<span class="small fw-bold text-dark"><i class="bi bi-funnel-fill text-warning-emphasis me-1"></i>Active Remainder: ' + escapeHtml(remZone.name) + '</span>' +
+        '<button type="button" class="btn btn-sm btn-outline-dark py-0 px-2 fw-bold" style="font-size:11px; height:23px;" onclick="clearAllRemainderZones()">Clear Remainder</button>' +
+      '</div>'
+    : '';
+
+  const html = remBannerHtml + zones.map(z => {
     const isRem = remId === z.id;
     const stopCnt = pkgs.filter(p => p.assignedZoneId === z.id).length;
 
@@ -9017,6 +9249,9 @@ function renderRouteZonesSheet() {
 
 function saveZonesAndRefresh(toastMsg) {
   ensureActiveZoneConfig(false);
+  if (preloadSession && preloadSession.sessionRemainderZoneId !== undefined) {
+    delete preloadSession.sessionRemainderZoneId;
+  }
   applySpatialSlottingToSession();
   persistUserPrefs();
   savePreloadSession();
@@ -9049,10 +9284,13 @@ function reslotActiveManifestNow() {
 
 function setZoneDriverAssignment(zoneId, driverName) {
   ensureActiveZoneConfig(false);
-  const z = (preloadZoneConfig.zones || []).find(x => x.id === zoneId);
-  if (!z) return;
-  z.driverName = String(driverName || '').trim();
-  saveZonesAndRefresh(z.driverName ? (z.name + ' assigned to ' + z.driverName) : ('Cleared driver for ' + z.name));
+  const nextDriver = String(driverName || '').trim();
+  const target = (preloadZoneConfig.zones || []).find(x => x.id === zoneId);
+  if (!target) return;
+  const nextCfg = Object.assign({}, preloadZoneConfig, {
+    zones: (preloadZoneConfig.zones || []).map(z => z.id === zoneId ? Object.assign({}, z, { driverName: nextDriver }) : z)
+  });
+  commitZoneConfigUpdate(nextCfg, nextDriver ? (target.name + ' assigned to ' + nextDriver) : ('Cleared driver for ' + target.name));
 }
 
 function renameZoneInConfig(zoneId, newName) {
@@ -9064,10 +9302,12 @@ function renameZoneInConfig(zoneId, newName) {
     renderRzZoneMemoryCards();
     return;
   }
-  z.name = trimmed;
   const shortMatch = trimmed.match(/^Zone\s+([A-Z0-9]{1,3})$/i);
-  z.shortLabel = shortMatch ? shortMatch[1].toUpperCase() : trimmed.slice(0, 3).toUpperCase();
-  saveZonesAndRefresh('Renamed to ' + z.name);
+  const nextShort = shortMatch ? shortMatch[1].toUpperCase() : trimmed.slice(0, 3).toUpperCase();
+  const nextCfg = Object.assign({}, preloadZoneConfig, {
+    zones: (preloadZoneConfig.zones || []).map(item => item.id === zoneId ? Object.assign({}, item, { name: trimmed, shortLabel: nextShort }) : item)
+  });
+  commitZoneConfigUpdate(nextCfg, 'Renamed to ' + trimmed);
 }
 
 function addZoneToConfig() {
@@ -9085,9 +9325,11 @@ function addZoneToConfig() {
     isRemainderZone: false,
     streets: []
   };
-  preloadZoneConfig.zones.push(newZ);
+  const nextCfg = Object.assign({}, preloadZoneConfig, {
+    zones: [...(preloadZoneConfig.zones || []), newZ]
+  });
   rzExpandedZoneIds.add(id);
-  saveZonesAndRefresh('Created ' + newZ.name);
+  commitZoneConfigUpdate(nextCfg, 'Created ' + newZ.name);
   switchRzWorkspaceTab('memory');
 }
 
@@ -9102,12 +9344,11 @@ function deleteZoneFromConfig(zoneId) {
     return;
   }
   const target = preloadZoneConfig.zones.find(z => z.id === zoneId);
-  preloadZoneConfig.zones = preloadZoneConfig.zones.filter(z => z.id !== zoneId);
+  const nextCfg = Object.assign({}, preloadZoneConfig, {
+    zones: preloadZoneConfig.zones.filter(z => z.id !== zoneId)
+  });
   preloadActiveZoneIds.delete(zoneId);
-  if (preloadSession && preloadSession.sessionRemainderZoneId === zoneId) {
-    preloadSession.sessionRemainderZoneId = '';
-  }
-  saveZonesAndRefresh('Removed ' + (target ? target.name : 'Zone'));
+  commitZoneConfigUpdate(nextCfg, 'Removed ' + (target ? target.name : 'Zone'));
 }
 
 function addStreetToZoneFromInput(zoneId) {
@@ -9119,47 +9360,48 @@ function addStreetToZoneFromInput(zoneId) {
     showToast('Type a street name first', 'warn');
     return;
   }
-  const norm = (typeof StreetNormalizer !== 'undefined')
-    ? (StreetNormalizer.normalizeStreetAddress(raw).normalizedStreet || raw.toUpperCase())
-    : raw.toUpperCase();
+  const norm = normalizeZoneStreetKey(raw);
   const z = (preloadZoneConfig.zones || []).find(x => x.id === zoneId);
-  if (!z) return;
+  if (!z || !norm) return;
 
-  if (z.streets.includes(norm)) {
+  if ((z.streets || []).some(st => normalizeZoneStreetKey(st) === norm)) {
     input.value = '';
     showToast(norm + ' is already in ' + z.name, 'warn');
     return;
   }
-  // Remove from other zones if reassigning
-  preloadZoneConfig.zones.forEach(other => {
-    if (other.id !== zoneId && Array.isArray(other.streets)) {
-      const i = other.streets.indexOf(norm);
-      if (i !== -1) other.streets.splice(i, 1);
-    }
-  });
-  z.streets.push(norm);
+
+  const res = moveStreetsToZoneImmutable(preloadZoneConfig, [norm], zoneId);
   input.value = '';
-  saveZonesAndRefresh('Added ' + norm + ' to ' + z.name + ' (' + z.streets.length + ' total)');
+  const totalCnt = (res.targetZone && res.targetZone.streets) ? res.targetZone.streets.length : 0;
+  commitZoneConfigUpdate(res.nextConfig, 'Saved ' + norm + ' to ' + z.name + ' (' + totalCnt + ' total)');
 }
 
 function moveZoneStreet(zoneId, idx, dir) {
   ensureActiveZoneConfig(false);
   const z = (preloadZoneConfig.zones || []).find(x => x.id === zoneId);
-  if (!z || !z.streets) return;
+  if (!z || !Array.isArray(z.streets)) return;
   const target = idx + dir;
   if (target < 0 || target >= z.streets.length) return;
-  const tmp = z.streets[idx];
-  z.streets[idx] = z.streets[target];
-  z.streets[target] = tmp;
-  saveZonesAndRefresh('Updated street order in ' + z.name);
+  const nextStreets = z.streets.slice();
+  const tmp = nextStreets[idx];
+  nextStreets[idx] = nextStreets[target];
+  nextStreets[target] = tmp;
+  const nextCfg = Object.assign({}, preloadZoneConfig, {
+    zones: (preloadZoneConfig.zones || []).map(item => item.id === zoneId ? Object.assign({}, item, { streets: nextStreets }) : item)
+  });
+  commitZoneConfigUpdate(nextCfg, 'Updated street order in ' + z.name);
 }
 
 function removeZoneStreet(zoneId, idx) {
   ensureActiveZoneConfig(false);
   const z = (preloadZoneConfig.zones || []).find(x => x.id === zoneId);
-  if (!z || !z.streets) return;
-  const removed = z.streets.splice(idx, 1)[0];
-  saveZonesAndRefresh('Removed ' + (removed || 'street') + ' from ' + z.name);
+  if (!z || !Array.isArray(z.streets)) return;
+  const nextStreets = z.streets.slice();
+  const removed = nextStreets.splice(idx, 1)[0];
+  const nextCfg = Object.assign({}, preloadZoneConfig, {
+    zones: (preloadZoneConfig.zones || []).map(item => item.id === zoneId ? Object.assign({}, item, { streets: nextStreets }) : item)
+  });
+  commitZoneConfigUpdate(nextCfg, 'Removed ' + (removed || 'street') + ' from ' + z.name);
 }
 
 function openAssignStreetToZoneModal(pkgId) {
